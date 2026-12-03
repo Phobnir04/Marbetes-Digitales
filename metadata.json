@@ -1,0 +1,6 @@
+{
+  "name": "Marbete Digital Picking",
+  "description": "Sistema mobile-first de marbetes digitales y gestión de localizadores QR para operaciones de picking en Rack A.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

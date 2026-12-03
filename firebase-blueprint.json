@@ -1,0 +1,263 @@
+{
+  "entities": {
+    "Locator": {
+      "title": "Locator",
+      "description": "Digital picking locator record for Rack A.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique locator document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ubicacion": {
+          "type": "string",
+          "description": "Rack A location code in format A-01-1 to A-54-99.",
+          "minLength": 6,
+          "maxLength": 7,
+          "pattern": "^A-(0[1-9]|[1-4][0-9]|5[0-4])-[1-9][0-9]?$"
+        },
+        "rack": {
+          "type": "string",
+          "description": "Rack identifier (pilot is Rack A).",
+          "enum": ["A"]
+        },
+        "sku": {
+          "type": "string",
+          "description": "Product SKU key.",
+          "minLength": 2,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9._\\-/]+$"
+        },
+        "lote": {
+          "type": "string",
+          "description": "Product batch/lot identifier.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "caducidad": {
+          "type": "string",
+          "description": "Expiration date in YYYY-MM-DD format.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$"
+        },
+        "talla": {
+          "type": "string",
+          "description": "Product size / presentation.",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "cantidadInicial": {
+          "type": "integer",
+          "description": "Initial stock quantity assigned to this locator."
+        },
+        "saldoActual": {
+          "type": "integer",
+          "description": "Current stock balance."
+        },
+        "responsableFijo": {
+          "type": "string",
+          "description": "Assigned fixed responsible person for this locator.",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "descripcion": {
+          "type": "string",
+          "description": "Optional product description.",
+          "maxLength": 200
+        },
+        "qrPath": {
+          "type": "string",
+          "description": "Relative query path encoded in the QR code for direct marbete opening.",
+          "minLength": 14,
+          "maxLength": 160,
+          "pattern": "^/\\?localizador=[a-zA-Z0-9_\\-]+$"
+        },
+        "movimientosCount": {
+          "type": "integer",
+          "description": "Counter of stock movements."
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "Supabase user UUID who created the locator.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "Supabase user UUID who last updated the locator.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "ubicacion",
+        "rack",
+        "sku",
+        "lote",
+        "caducidad",
+        "talla",
+        "cantidadInicial",
+        "saldoActual",
+        "responsableFijo",
+        "descripcion",
+        "qrPath",
+        "movimientosCount",
+        "createdBy",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LocatorCodeIndex": {
+      "title": "LocatorCodeIndex",
+      "description": "Uniqueness lock index mapping normalized location codes (A-XX-Y) to locatorId.",
+      "type": "object",
+      "properties": {
+        "locatorId": {
+          "type": "string",
+          "description": "Referenced locator document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ubicacion": {
+          "type": "string",
+          "description": "Normalized location code matching document ID.",
+          "minLength": 6,
+          "maxLength": 7,
+          "pattern": "^A-(0[1-9]|[1-4][0-9]|5[0-4])-[1-9][0-9]?$"
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "Supabase user UUID performing the reservation.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of reservation."
+        }
+      },
+      "required": ["locatorId", "ubicacion", "updatedBy", "updatedAt"]
+    },
+    "LocatorMovement": {
+      "title": "LocatorMovement",
+      "description": "Immutable stock discount or adjustment ledger entry for a locator.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Movement document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "locatorId": {
+          "type": "string",
+          "description": "Parent locator ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tipo": {
+          "type": "string",
+          "description": "Movement type.",
+          "enum": ["descuento", "ajuste"]
+        },
+        "cantidad": {
+          "type": "integer",
+          "description": "Signed quantity delta applied to saldoActual."
+        },
+        "saldoAnterior": {
+          "type": "integer",
+          "description": "Balance prior to this movement."
+        },
+        "saldoResultante": {
+          "type": "integer",
+          "description": "Balance immediately after this movement."
+        },
+        "pedido": {
+          "type": "string",
+          "description": "Order number or adjustment reference.",
+          "maxLength": 40
+        },
+        "observaciones": {
+          "type": "string",
+          "description": "Optional notes for discounts or required reason for adjustments.",
+          "maxLength": 200
+        },
+        "usuarioUid": {
+          "type": "string",
+          "description": "Supabase user UUID of the authenticated operator.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "usuarioNombre": {
+          "type": "string",
+          "description": "Display name snapshot of the operator.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "responsableFijoSnapshot": {
+          "type": "string",
+          "description": "Fixed locator responsible person at the time of movement.",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "locatorId",
+        "tipo",
+        "cantidad",
+        "saldoAnterior",
+        "saldoResultante",
+        "pedido",
+        "observaciones",
+        "usuarioUid",
+        "usuarioNombre",
+        "responsableFijoSnapshot",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/locators/{locatorId}": {
+      "schema": { "$ref": "#/entities/Locator" },
+      "description": "Rack A digital picking locators."
+    },
+    "/locatorCodes/{codeId}": {
+      "schema": { "$ref": "#/entities/LocatorCodeIndex" },
+      "description": "Atomic uniqueness lock index for Rack A location codes."
+    },
+    "/locators/{locatorId}/movements/{movementId}": {
+      "schema": { "$ref": "#/entities/LocatorMovement" },
+      "description": "Immutable movement audit log for each locator."
+    }
+  }
+}

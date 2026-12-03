@@ -1,0 +1,259 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default-Deny Catch-All, including /users and /teamAccess)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Security Primitives
+    // =========================================================================
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRackALocation(loc) {
+      return loc is string
+        && loc.size() >= 6
+        && loc.size() <= 7
+        && loc.matches('^A-(0[1-9]|[1-4][0-9]|5[0-4])-[1-9][0-9]?$');
+    }
+
+    // =========================================================================
+    // Validation Blueprints
+    // =========================================================================
+
+    function isValidLocator(data, locatorId) {
+      return data.keys().hasAll([
+          'id', 'ubicacion', 'rack', 'sku', 'lote', 'caducidad', 'talla',
+          'cantidadInicial', 'saldoActual', 'responsableFijo', 'descripcion',
+          'qrPath', 'movimientosCount', 'createdBy', 'updatedBy',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ubicacion', 'rack', 'sku', 'lote', 'caducidad', 'talla',
+          'cantidadInicial', 'saldoActual', 'responsableFijo', 'descripcion',
+          'qrPath', 'movimientosCount', 'createdBy', 'updatedBy',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is string
+        && data.id == locatorId
+        && isValidId(data.id)
+        && isValidRackALocation(data.ubicacion)
+        && data.rack is string
+        && data.rack == 'A'
+        && data.sku is string
+        && data.sku.size() >= 2
+        && data.sku.size() <= 40
+        && data.sku.matches('^[a-zA-Z0-9._\\-/]+$')
+        && data.lote is string
+        && data.lote.size() >= 1
+        && data.lote.size() <= 40
+        && data.caducidad is string
+        && data.caducidad.size() == 10
+        && data.caducidad.matches('^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$')
+        && data.talla is string
+        && data.talla.size() >= 1
+        && data.talla.size() <= 20
+        && data.cantidadInicial is int
+        && data.cantidadInicial >= 1
+        && data.cantidadInicial <= 1000000
+        && data.saldoActual is int
+        && data.saldoActual >= 0
+        && data.saldoActual <= 1000000
+        && data.responsableFijo is string
+        && data.responsableFijo.size() >= 2
+        && data.responsableFijo.size() <= 80
+        && data.descripcion is string
+        && data.descripcion.size() <= 200
+        && data.qrPath is string
+        && data.qrPath.size() >= 14
+        && data.qrPath.size() <= 160
+        && (data.qrPath == ('/?localizador=' + locatorId) || data.qrPath == ('/localizador/' + locatorId))
+        && data.movimientosCount is int
+        && data.movimientosCount >= 0
+        && data.createdBy is string
+        && isValidId(data.createdBy)
+        && data.updatedBy is string
+        && isValidId(data.updatedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLocatorCodeIndex(data, codeId) {
+      return data.keys().hasAll(['locatorId', 'ubicacion', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['locatorId', 'ubicacion', 'updatedBy', 'updatedAt'])
+        && isValidId(data.locatorId)
+        && isValidRackALocation(data.ubicacion)
+        && data.ubicacion == codeId
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidMovement(data, movementId, locatorId) {
+      return data.keys().hasAll([
+          'id', 'locatorId', 'tipo', 'cantidad', 'saldoAnterior', 'saldoResultante',
+          'pedido', 'observaciones', 'usuarioUid', 'usuarioNombre',
+          'responsableFijoSnapshot', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'locatorId', 'tipo', 'cantidad', 'saldoAnterior', 'saldoResultante',
+          'pedido', 'observaciones', 'usuarioUid', 'usuarioNombre',
+          'responsableFijoSnapshot', 'createdAt'
+        ])
+        && data.id is string
+        && data.id == movementId
+        && isValidId(data.id)
+        && data.locatorId is string
+        && data.locatorId == locatorId
+        && isValidId(data.locatorId)
+        && data.tipo is string
+        && (data.tipo == 'descuento' || data.tipo == 'ajuste')
+        && data.cantidad is int
+        && data.cantidad >= -1000000
+        && data.cantidad <= 1000000
+        && data.cantidad != 0
+        && data.saldoAnterior is int
+        && data.saldoAnterior >= 0
+        && data.saldoAnterior <= 1000000
+        && data.saldoResultante is int
+        && data.saldoResultante >= 0
+        && data.saldoResultante <= 1000000
+        && data.pedido is string
+        && data.pedido.size() <= 40
+        && data.observaciones is string
+        && data.observaciones.size() <= 200
+        && data.usuarioUid is string
+        && isValidId(data.usuarioUid)
+        && data.usuarioNombre is string
+        && data.usuarioNombre.size() >= 1
+        && data.usuarioNombre.size() <= 80
+        && data.responsableFijoSnapshot is string
+        && data.responsableFijoSnapshot.size() >= 2
+        && data.responsableFijoSnapshot.size() <= 80
+        && data.createdAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection Match Blocks (Rack A Locators, Location Lock, Audit Ledger)
+    // =========================================================================
+
+    match /locators/{locatorId} {
+      allow get: if isValidId(locatorId);
+
+      allow list: if resource.data.rack == 'A';
+
+      allow create: if isValidId(locatorId)
+        && isValidLocator(incoming(), locatorId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().saldoActual == incoming().cantidadInicial
+        && incoming().movimientosCount == 0
+        && !exists(/databases/$(database)/documents/locatorCodes/$(incoming().ubicacion))
+        && existsAfter(/databases/$(database)/documents/locatorCodes/$(incoming().ubicacion))
+        && getAfter(/databases/$(database)/documents/locatorCodes/$(incoming().ubicacion)).data.locatorId == locatorId;
+
+      allow update: if isValidId(locatorId)
+        && isValidLocator(incoming(), locatorId)
+        && incoming().id == existing().id
+        && incoming().rack == existing().rack
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().qrPath == existing().qrPath
+        && (
+          // Action 1: Editing locator fields (same location)
+          (incoming().movimientosCount == existing().movimientosCount
+            && incoming().ubicacion == existing().ubicacion
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'sku', 'lote', 'caducidad', 'talla', 'cantidadInicial',
+              'saldoActual', 'responsableFijo', 'descripcion',
+              'updatedBy', 'updatedAt'
+            ]))
+          ||
+          // Action 2: Editing locator and swapping Rack A location atomically
+          (incoming().movimientosCount == existing().movimientosCount
+            && incoming().ubicacion != existing().ubicacion
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'ubicacion', 'sku', 'lote', 'caducidad', 'talla', 'cantidadInicial',
+              'saldoActual', 'responsableFijo', 'descripcion',
+              'updatedBy', 'updatedAt'
+            ])
+            && !exists(/databases/$(database)/documents/locatorCodes/$(incoming().ubicacion))
+            && existsAfter(/databases/$(database)/documents/locatorCodes/$(incoming().ubicacion))
+            && getAfter(/databases/$(database)/documents/locatorCodes/$(incoming().ubicacion)).data.locatorId == locatorId
+            && !existsAfter(/databases/$(database)/documents/locatorCodes/$(existing().ubicacion)))
+          ||
+          // Action 3: Stock movement update atomically linked to movements/mov_<movimientosCount>
+          (incoming().diff(existing()).affectedKeys().hasOnly([
+              'saldoActual', 'movimientosCount', 'updatedBy', 'updatedAt'
+            ])
+            && incoming().movimientosCount == existing().movimientosCount + 1
+            && incoming().saldoActual >= 0
+            && incoming().saldoActual != existing().saldoActual
+            && existsAfter(/databases/$(database)/documents/locators/$(locatorId)/movements/$(('mov_' + string(incoming().movimientosCount)))))
+        );
+
+      allow delete: if false;
+
+      match /movements/{movementId} {
+        allow get: if isValidId(locatorId) && isValidId(movementId);
+
+        allow list: if isValidId(locatorId) && resource.data.locatorId == locatorId;
+
+        allow create: if isValidId(locatorId)
+          && isValidId(movementId)
+          && exists(/databases/$(database)/documents/locators/$(locatorId))
+          && isValidMovement(incoming(), movementId, locatorId)
+          && movementId == ('mov_' + string(get(/databases/$(database)/documents/locators/$(locatorId)).data.movimientosCount + 1))
+          && incoming().createdAt == request.time
+          && incoming().saldoAnterior == get(/databases/$(database)/documents/locators/$(locatorId)).data.saldoActual
+          && incoming().saldoResultante == incoming().saldoAnterior + incoming().cantidad
+          && incoming().saldoResultante >= 0
+          && (
+            (incoming().tipo == 'descuento'
+              && incoming().cantidad < 0
+              && incoming().pedido.size() >= 1)
+            ||
+            (incoming().tipo == 'ajuste'
+              && incoming().observaciones.size() >= 3)
+          )
+          && getAfter(/databases/$(database)/documents/locators/$(locatorId)).data.saldoActual == incoming().saldoResultante
+          && getAfter(/databases/$(database)/documents/locators/$(locatorId)).data.movimientosCount == get(/databases/$(database)/documents/locators/$(locatorId)).data.movimientosCount + 1;
+
+        allow update, delete: if false;
+      }
+    }
+
+    match /locatorCodes/{codeId} {
+      allow get: if isValidRackALocation(codeId);
+      allow list: if false;
+
+      allow create: if isValidRackALocation(codeId)
+        && isValidLocatorCodeIndex(incoming(), codeId)
+        && existsAfter(/databases/$(database)/documents/locators/$(incoming().locatorId))
+        && getAfter(/databases/$(database)/documents/locators/$(incoming().locatorId)).data.ubicacion == codeId;
+
+      allow update: if false;
+
+      allow delete: if isValidRackALocation(codeId)
+        && exists(/databases/$(database)/documents/locators/$(existing().locatorId))
+        && getAfter(/databases/$(database)/documents/locators/$(existing().locatorId)).data.ubicacion != codeId;
+    }
+  }
+}
