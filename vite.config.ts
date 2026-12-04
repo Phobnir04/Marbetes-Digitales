@@ -7,6 +7,10 @@ import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
   return {
+    base: '/Marbetes-Digitales/',
+  define: {
+    'process.env': {},
+  },
     plugins: [
       react(),
       tailwindcss(),

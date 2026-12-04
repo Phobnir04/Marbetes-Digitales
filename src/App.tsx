@@ -26,7 +26,11 @@ import type {
 } from './types/warehouse';
 import { exportRackInventoryCsv } from './utils/csvExport';
 import { getRoleLabel, getRolePermissions } from './utils/roles';
-import { extractLocatorIdFromLocation } from './utils/qrUrl';
+import {
+  buildLocatorAppHref,
+  extractLocatorIdFromLocation,
+  getAppBasePath,
+} from './utils/qrUrl';
 import { compareUbicaciones } from './utils/validation';
 import { AuthScreen } from './components/AuthScreen';
 import { BatchQrPrintSheet } from './components/BatchQrPrintSheet';
@@ -121,7 +125,7 @@ function WarehouseWorkspace() {
           : null;
         const targetLabel = nextId ? (targetLoc?.ubicacion ?? nextId) : 'Rack A';
 
-        window.history.pushState({}, '', `/?localizador=${encodeURIComponent(prevId)}`);
+        window.history.pushState({}, '', buildLocatorAppHref(prevId));
         if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
           navigator.vibrate([40, 40, 40]);
         }
@@ -271,8 +275,8 @@ function WarehouseWorkspace() {
     setTeamUsers([]);
     setActiveMarbeteId(null);
     setShowLoginForMarbete(false);
-    if (window.location.search || window.location.pathname !== '/') {
-      window.history.replaceState({}, '', '/');
+    if (window.location.search || window.location.pathname !== getAppBasePath()) {
+      window.history.replaceState({}, '', getAppBasePath());
     }
     setActiveTab('resumen');
   };
@@ -395,8 +399,8 @@ function WarehouseWorkspace() {
         setShowLoginForMarbete(false);
         setMarbeteDirtyState({ hasUnsavedDiscount: false, hasUnsavedAdjustment: false });
         setActiveTab('rack');
-        if (window.location.search || window.location.pathname !== '/') {
-          window.history.replaceState({}, '', '/');
+        if (window.location.search || window.location.pathname !== getAppBasePath()) {
+          window.history.replaceState({}, '', getAppBasePath());
         }
       }
       setLocatorPendingDelete(null);
@@ -444,7 +448,7 @@ function WarehouseWorkspace() {
   const handleOpenMarbete = (locator: Locator) => {
     setActiveMarbeteId(locator.id);
     setShowLoginForMarbete(false);
-    window.history.pushState({}, '', `/?localizador=${encodeURIComponent(locator.id)}`);
+    window.history.pushState({}, '', buildLocatorAppHref(locator.id));
   };
 
   const activeMarbeteLocator = useMemo(() => {
@@ -461,7 +465,7 @@ function WarehouseWorkspace() {
     setFormOpen(false);
     setCsvImportOpen(false);
     setSwitchModalState(null);
-    window.history.pushState({}, '', `/?localizador=${encodeURIComponent(targetId)}`);
+    window.history.pushState({}, '', buildLocatorAppHref(targetId));
   }, []);
 
   const handleScanLocatorRef = useCallback(
@@ -552,8 +556,8 @@ function WarehouseWorkspace() {
     setShowLoginForMarbete(false);
     setMarbeteDirtyState({ hasUnsavedDiscount: false, hasUnsavedAdjustment: false });
     setActiveTab('rack');
-    if (window.location.search || window.location.pathname !== '/') {
-      window.history.replaceState({}, '', '/');
+    if (window.location.search || window.location.pathname !== getAppBasePath()) {
+      window.history.replaceState({}, '', getAppBasePath());
     }
     void syncLocatorsSilently();
   };

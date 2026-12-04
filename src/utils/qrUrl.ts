@@ -11,8 +11,31 @@ export function getSharedOrigin(): string {
   return origin;
 }
 
+export function getAppBasePath(): string {
+  if (typeof window === 'undefined') return '/';
+  const pathname = window.location.pathname;
+  if (/\/localizador\/[^/]+\/?$/.test(pathname)) {
+    return pathname.replace(/\/localizador\/[^/]+\/?$/, '/');
+  }
+  if (pathname === '/' || pathname.endsWith('/')) {
+    return pathname;
+  }
+  const lastSlash = pathname.lastIndexOf('/');
+  const lastSegment = pathname.slice(lastSlash + 1);
+  if (lastSegment.includes('.')) {
+    return pathname.slice(0, lastSlash + 1) || '/';
+  }
+  return `${pathname}/`;
+}
+
+export function buildLocatorAppHref(locatorId?: string): string {
+  const basePath = getAppBasePath();
+  if (!locatorId) return basePath;
+  return `${basePath}?localizador=${encodeURIComponent(locatorId)}`;
+}
+
 export function buildLocatorQrUrl(locatorId: string): string {
-  return `${getSharedOrigin()}/?localizador=${encodeURIComponent(locatorId)}`;
+  return `${getSharedOrigin()}${buildLocatorAppHref(locatorId)}`;
 }
 
 export function extractLocatorIdFromLocation(): string | null {
