@@ -217,18 +217,27 @@ export function AuthScreen({
             <ArrowRight className="w-5 h-5" />
           </motion.button>
 
-          {onBackToMarbete && (
-            <div className="pt-3 border-t border-slate-100 flex justify-center">
-              <button
-                type="button"
-                onClick={onBackToMarbete}
-                className="min-h-[44px] px-3 text-xs sm:text-sm font-semibold text-blue-700 hover:underline flex items-center gap-1.5 cursor-pointer"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                <span>Volver al marbete</span>
-              </button>
+          <div className="pt-3 border-t border-slate-100 space-y-2">
+            {onBackToMarbete && (
+              <div className="flex justify-center">
+                <button
+                  type="button"
+                  onClick={onBackToMarbete}
+                  className="min-h-[44px] px-3 text-xs sm:text-sm font-semibold text-blue-700 hover:underline flex items-center gap-1.5 cursor-pointer"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Volver al marbete</span>
+                </button>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-3 text-xs text-slate-400">
+              <span>Marbete Digital Picking</span>
+              <span className="font-mono font-medium text-slate-500 tabular-nums">
+                Versión v1.0
+              </span>
             </div>
-          )}
+          </div>
         </form>
       </motion.section>
     </div>

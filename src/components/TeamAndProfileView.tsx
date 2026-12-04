@@ -13,6 +13,7 @@ import {
   getRoleLabel,
   type RolePermissions,
 } from '../utils/roles';
+import { PWAInstallButton } from './PWAInstallButton';
 import { Accordion, Badge, EmptyState, Switch } from './ui/Primitives';
 
 interface TeamAndProfileViewProps {
@@ -273,6 +274,8 @@ export function TeamAndProfileView({
           </div>
         )}
       </div>
+
+      <PWAInstallButton variant="card" />
 
       {/* Gestión de usuarios (solo Admin, Gerente y Supervisor) */}
       {permissions.canManageUsers && (
