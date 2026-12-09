@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { AlertTriangle, ArrowLeftRight, ShieldAlert, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeftRight, X } from 'lucide-react';
 
 export interface LocatorSwitchDialogState {
   mode: 'confirm' | 'blocked';
@@ -65,12 +65,12 @@ export function LocatorSwitchModal({
                 <div
                   className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
                     isBlocked
-                      ? 'bg-rose-50 text-rose-700'
+                      ? 'bg-amber-50 text-amber-700'
                       : 'bg-blue-50 text-blue-700'
                   }`}
                 >
                   {isBlocked ? (
-                    <ShieldAlert className="w-5 h-5" />
+                    <AlertTriangle className="w-5 h-5" />
                   ) : (
                     <ArrowLeftRight className="w-5 h-5" />
                   )}
@@ -80,8 +80,8 @@ export function LocatorSwitchModal({
                   className="text-base sm:text-lg font-bold text-slate-900 truncate"
                 >
                   {isBlocked
-                    ? 'Cambio de localizador bloqueado'
-                    : '¿Cambiar de localizador?'}
+                    ? `Cambios sin guardar en ${state.currentLabel}`
+                    : `¿Abrir ${state.targetLabel}?`}
                 </h2>
               </div>
 
@@ -107,66 +107,54 @@ export function LocatorSwitchModal({
                   →
                 </span>
                 <div className="min-w-0 text-right">
-                  <span className="text-slate-500 block text-[11px]">Destino escaneado</span>
+                  <span className="text-slate-500 block text-[11px]">Siguiente</span>
                   <span className="font-mono font-bold text-blue-700 truncate block">
                     {state.targetLabel}
                   </span>
                 </div>
               </div>
 
-              {isBlocked ? (
-                <div
-                  id="switch-locator-desc"
-                  className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 text-sm leading-relaxed flex items-start gap-3"
-                >
-                  <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
-                  <p>
-                    Aún tienes cambios de{' '}
-                    <strong>
+              <p id="switch-locator-desc" className="text-sm text-slate-600 leading-relaxed">
+                {isBlocked ? (
+                  <>
+                    Tienes un{' '}
+                    <strong className="text-slate-900">
                       {state.reason === 'ajuste' ? 'ajuste' : 'descuento'}
                     </strong>{' '}
-                    sin guardar en <strong className="font-mono">{state.currentLabel}</strong>.
-                    Guarda o limpia los campos antes de cambiar al localizador{' '}
-                    <strong className="font-mono">{state.targetLabel}</strong>.
-                  </p>
-                </div>
-              ) : (
-                <p id="switch-locator-desc" className="text-sm text-slate-600 leading-relaxed">
-                  Estás consultando el localizador{' '}
-                  <strong className="font-mono text-slate-900">{state.currentLabel}</strong>.
-                  ¿Estás seguro de que deseas cambiar al localizador{' '}
-                  <strong className="font-mono text-slate-900">{state.targetLabel}</strong>?
-                </p>
-              )}
+                    sin guardar en <strong className="font-mono text-slate-900">{state.currentLabel}</strong>.
+                    Si sales ahora, se borrarán esos datos.
+                  </>
+                ) : (
+                  <>
+                    Saldrás de{' '}
+                    <strong className="font-mono text-slate-900">{state.currentLabel}</strong>{' '}
+                    para ver{' '}
+                    <strong className="font-mono text-slate-900">{state.targetLabel}</strong>.
+                  </>
+                )}
+              </p>
 
-              {isBlocked ? (
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={onCancel}
+                  className="min-h-[48px] px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm font-semibold cursor-pointer"
+                >
+                  Volver a {state.currentLabel}
+                </button>
                 <motion.button
                   type="button"
                   whileTap={{ scale: 0.98 }}
-                  onClick={onCancel}
-                  className="w-full min-h-[50px] px-5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold cursor-pointer"
+                  onClick={() => onConfirmSwitch(state.targetId)}
+                  className={`min-h-[48px] px-4 rounded-xl text-white text-sm font-semibold whitespace-nowrap truncate cursor-pointer ${
+                    isBlocked
+                      ? 'bg-amber-600 hover:bg-amber-700'
+                      : 'bg-blue-700 hover:bg-blue-800'
+                  }`}
                 >
-                  Entendido, seguir en {state.currentLabel}
+                  {isBlocked ? 'Descartar y abrir' : 'Sí, abrir'}
                 </motion.button>
-              ) : (
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={onCancel}
-                    className="min-h-[50px] px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm font-semibold cursor-pointer"
-                  >
-                    Cancelar
-                  </button>
-                  <motion.button
-                    type="button"
-                    whileTap={{ scale: 0.98 }}
-                    onClick={() => onConfirmSwitch(state.targetId)}
-                    className="min-h-[50px] px-4 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold whitespace-nowrap truncate cursor-pointer"
-                  >
-                    Sí, cambiar
-                  </motion.button>
-                </div>
-              )}
+              </div>
             </div>
           </motion.div>
         </div>

@@ -1,17 +1,22 @@
 import { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
-import type { AuditMovementEntry, Locator } from '../../types/warehouse';
+import {
+  RACK_LETTERS,
+  type AuditMovementEntry,
+  type Locator,
+  type WarehouseSummaryData,
+} from '../../types/warehouse';
 import { getExpirationStatus } from '../../utils/expiration';
-import { extractBayNumber } from '../../utils/validation';
+import { extractRackLetter, isLocatorEmpty } from '../../utils/validation';
 import type { RackStockFilterPreset } from '../BentoSummary';
-import { Tooltip } from './Primitives';
 
 /* -------------------------------------------------------------------------- */
-/*                      Bar Chart: Inventario por Zona Rack A                 */
+/*                      Bar Chart: Inventario por Rack (A–L)                  */
 /* -------------------------------------------------------------------------- */
 
 interface StockByZoneBarChartProps {
   locators: Locator[];
+  summaryData?: WarehouseSummaryData | null;
   loading: boolean;
 }
 
@@ -22,33 +27,40 @@ interface ZoneBucket {
   count: number;
 }
 
-export function StockByZoneBarChart({ locators, loading }: StockByZoneBarChartProps) {
+export function StockByZoneBarChart({
+  locators,
+  summaryData,
+  loading,
+}: StockByZoneBarChartProps) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
   const zones: ZoneBucket[] = useMemo(() => {
-    const definitions = [
-      { label: 'A-01..10', min: 1, max: 10 },
-      { label: 'A-11..20', min: 11, max: 20 },
-      { label: 'A-21..30', min: 21, max: 30 },
-      { label: 'A-31..40', min: 31, max: 40 },
-      { label: 'A-41..54', min: 41, max: 54 },
-    ];
-
-    return definitions.map((def) => {
+    if (summaryData) {
+      const bucketMap = new Map(summaryData.byRack.map((b) => [b.rack, b]));
+      return RACK_LETTERS.map((letter) => {
+        const b = bucketMap.get(letter);
+        return {
+          label: letter,
+          saldo: b?.saldo ?? 0,
+          inicial: b?.inicial ?? 0,
+          count: b?.skus ?? 0,
+        };
+      });
+    }
+    return RACK_LETTERS.map((letter) => {
       let saldo = 0;
       let inicial = 0;
       let count = 0;
       for (const loc of locators) {
-        const bay = extractBayNumber(loc.ubicacion);
-        if (bay >= def.min && bay <= def.max) {
+        if (extractRackLetter(loc.ubicacion) === letter) {
           saldo += loc.saldoActual;
           inicial += loc.cantidadInicial;
-          count += 1;
+          if (!isLocatorEmpty(loc)) count += 1;
         }
       }
-      return { label: def.label, saldo, inicial, count };
+      return { label: letter, saldo, inicial, count };
     });
-  }, [locators]);
+  }, [locators, summaryData]);
 
   const maxVal = useMemo(
     () => Math.max(10, ...zones.map((z) => Math.max(z.inicial, z.saldo))),
@@ -61,16 +73,13 @@ export function StockByZoneBarChart({ locators, loading }: StockByZoneBarChartPr
     <div className="bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-6 flex flex-col justify-between gap-4">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <div className="flex items-center gap-1.5">
-            <h2 className="text-base font-bold text-slate-900">
-              Stock por zona de Rack A
-            </h2>
-            <Tooltip content="Compara piezas iniciales registradas (gris) frente al saldo actual disponible (azul) por bloque de pasillos." />
-          </div>
+          <h2 className="text-base font-bold text-slate-900">
+            Piezas por rack (A–L)
+          </h2>
           <p className="text-xs text-slate-500 mt-0.5">
             {activeZone
-              ? `${activeZone.label}: ${activeZone.saldo} disp. de ${activeZone.inicial} pzs (${activeZone.count} marbetes)`
-              : 'Toca o pasa el cursor sobre una barra para ver el detalle'}
+              ? `Rack ${activeZone.label}: ${activeZone.saldo} de ${activeZone.inicial} pzs (${activeZone.count} SKUs)`
+              : 'Toca una barra para ver detalle'}
           </p>
         </div>
 
@@ -89,7 +98,7 @@ export function StockByZoneBarChart({ locators, loading }: StockByZoneBarChartPr
       {loading ? (
         <div className="h-44 rounded-2xl skeleton-shimmer" />
       ) : (
-        <div className="grid grid-cols-5 gap-2 sm:gap-4 items-end h-44 pt-4">
+        <div className="grid grid-cols-6 sm:grid-cols-12 gap-2 items-end min-h-[11rem] pt-4">
           {zones.map((zone, idx) => {
             const inicialPct = Math.round((zone.inicial / maxVal) * 100);
             const saldoPct = Math.round((zone.saldo / maxVal) * 100);
@@ -103,25 +112,25 @@ export function StockByZoneBarChart({ locators, loading }: StockByZoneBarChartPr
                 onFocus={() => setHoveredIdx(idx)}
                 onBlur={() => setHoveredIdx(null)}
                 onClick={() => setHoveredIdx(isHovered ? null : idx)}
-                className="h-full flex flex-col items-center justify-end gap-2 group cursor-pointer focus:outline-none"
+                className="h-36 sm:h-44 flex flex-col items-center justify-end gap-1.5 group cursor-pointer focus:outline-none"
               >
-                <span className="font-mono text-[11px] font-bold text-slate-700 tabular-nums">
+                <span className="font-mono text-[10px] font-bold text-slate-700 tabular-nums">
                   {zone.saldo}
                 </span>
-                <div className="w-full flex-1 flex items-end justify-center gap-1.5 px-1">
-                  <div className="w-3 sm:w-4 h-full flex items-end">
+                <div className="w-full flex-1 flex items-end justify-center gap-1 px-0.5">
+                  <div className="w-2 sm:w-2.5 h-full flex items-end">
                     <motion.div
                       initial={{ height: 0 }}
                       animate={{ height: `${Math.max(zone.inicial > 0 ? 6 : 2, inicialPct)}%` }}
-                      transition={{ duration: 0.45, delay: idx * 0.05, ease: [0.16, 1, 0.3, 1] }}
+                      transition={{ duration: 0.45, delay: idx * 0.03, ease: [0.16, 1, 0.3, 1] }}
                       className="w-full rounded-t-md bg-slate-200 group-hover:bg-slate-300 transition-colors"
                     />
                   </div>
-                  <div className="w-3 sm:w-4 h-full flex items-end">
+                  <div className="w-2 sm:w-2.5 h-full flex items-end">
                     <motion.div
                       initial={{ height: 0 }}
                       animate={{ height: `${Math.max(zone.saldo > 0 ? 6 : 2, saldoPct)}%` }}
-                      transition={{ duration: 0.5, delay: idx * 0.05 + 0.05, ease: [0.16, 1, 0.3, 1] }}
+                      transition={{ duration: 0.5, delay: idx * 0.03 + 0.04, ease: [0.16, 1, 0.3, 1] }}
                       className={`w-full rounded-t-md transition-colors ${
                         isHovered ? 'bg-blue-600' : 'bg-blue-700'
                       }`}
@@ -129,8 +138,8 @@ export function StockByZoneBarChart({ locators, loading }: StockByZoneBarChartPr
                   </div>
                 </div>
                 <span
-                  className={`font-mono text-[10px] sm:text-[11px] font-semibold tabular-nums transition-colors ${
-                    isHovered ? 'text-blue-700' : 'text-slate-500'
+                  className={`font-mono text-[11px] font-bold tabular-nums transition-colors ${
+                    isHovered ? 'text-blue-700' : zone.count > 0 ? 'text-slate-700' : 'text-slate-400'
                   }`}
                 >
                   {zone.label}
@@ -150,12 +159,14 @@ export function StockByZoneBarChart({ locators, loading }: StockByZoneBarChartPr
 
 interface InventoryHealthPieChartProps {
   locators: Locator[];
+  summaryData?: WarehouseSummaryData | null;
   loading: boolean;
   onSelectFilter: (preset: RackStockFilterPreset) => void;
 }
 
 export function InventoryHealthPieChart({
   locators,
+  summaryData,
   loading,
   onSelectFilter,
 }: InventoryHealthPieChartProps) {
@@ -166,19 +177,34 @@ export function InventoryHealthPieChart({
     let soon = 0;
     let expired = 0;
     let depleted = 0;
+    let empty = 0;
+    let total = 0;
 
-    for (const loc of locators) {
-      if (loc.saldoActual === 0) {
-        depleted += 1;
-        continue;
+    if (summaryData) {
+      healthy = summaryData.healthyCount;
+      soon = summaryData.soonCount;
+      expired = summaryData.expiredCount;
+      depleted = summaryData.depletedCount;
+      empty = summaryData.emptyCount;
+      total = summaryData.skuCount + summaryData.emptyCount;
+    } else {
+      for (const loc of locators) {
+        if (isLocatorEmpty(loc)) {
+          empty += 1;
+          continue;
+        }
+        if (loc.saldoActual === 0) {
+          depleted += 1;
+          continue;
+        }
+        const exp = getExpirationStatus(loc.caducidad);
+        if (exp.status === 'expired') expired += 1;
+        else if (exp.status === 'soon') soon += 1;
+        else healthy += 1;
       }
-      const exp = getExpirationStatus(loc.caducidad);
-      if (exp.status === 'expired') expired += 1;
-      else if (exp.status === 'soon') soon += 1;
-      else healthy += 1;
+      total = locators.length;
     }
 
-    const total = locators.length;
     const items: {
       key: string;
       label: string;
@@ -190,10 +216,13 @@ export function InventoryHealthPieChart({
       { key: 'soon', label: 'Por vencer (FEFO)', count: soon, color: '#d97706', filter: 'por_vencer' },
       { key: 'expired', label: 'Caducados', count: expired, color: '#e11d48', filter: 'por_vencer' },
       { key: 'depleted', label: 'Agotados (0 pzs)', count: depleted, color: '#64748b', filter: 'agotados' },
+      ...(empty > 0
+        ? [{ key: 'empty', label: 'Vacíos', count: empty, color: '#cbd5e1', filter: 'vacios' as const }]
+        : []),
     ];
 
     return { items, total };
-  }, [locators]);
+  }, [locators, summaryData]);
 
   const radius = 52;
   const circumference = 2 * Math.PI * radius;
@@ -220,14 +249,11 @@ export function InventoryHealthPieChart({
     <div className="bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-6 flex flex-col justify-between gap-4">
       <div className="flex items-start justify-between gap-2">
         <div>
-          <div className="flex items-center gap-1.5">
-            <h2 className="text-base font-bold text-slate-900">
-              Salud FEFO del Rack A
-            </h2>
-            <Tooltip content="Distribución por vigencia y saldo. Toca cualquier categoría para filtrar Rack A automáticamente." />
-          </div>
+          <h2 className="text-base font-bold text-slate-900">
+            Estado del inventario
+          </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Toca una categoría para ir al filtro exacto
+            Toca una fila para filtrar Racks
           </p>
         </div>
       </div>
@@ -408,16 +434,13 @@ export function MovementsTrendLineChart({ entries, loading }: MovementsTrendLine
     <div className="bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-6 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div className="flex items-center gap-1.5">
-            <h2 className="text-base font-bold text-slate-900">
-              Tendencia de surtido (últimos días activos)
-            </h2>
-            <Tooltip content="Muestra piezas descontadas por día según los movimientos filtrados de Rack A." />
-          </div>
+          <h2 className="text-base font-bold text-slate-900">
+            Piezas surtidas por día
+          </h2>
           <p className="text-xs text-slate-500 mt-0.5">
             {activePoint
-              ? `${activePoint.label}: ${activePoint.piecesPicked} piezas surtidas (${activePoint.movementsCount} mov.)`
-              : 'Sin datos históricos suficientes'}
+              ? `${activePoint.label}: ${activePoint.piecesPicked} pzs (${activePoint.movementsCount} mov.)`
+              : 'Sin movimientos todavía'}
           </p>
         </div>
       </div>

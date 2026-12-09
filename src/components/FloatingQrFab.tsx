@@ -1,0 +1,175 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ScanLine } from 'lucide-react';
+import type { QrFabPosition } from '../types/warehouse';
+
+interface FloatingQrFabProps {
+  position: QrFabPosition;
+  onPositionChange: (next: QrFabPosition) => void;
+  onScan: () => void;
+}
+
+const FAB_SIZE = 56;
+const MARGIN_X = 12;
+const MARGIN_TOP = 68;
+const MARGIN_BOTTOM = 72;
+const DRAG_THRESHOLD_PX = 8;
+
+function clampRatio(val: number): number {
+  if (!Number.isFinite(val)) return 0.5;
+  return Math.max(0, Math.min(1, val));
+}
+
+function getBounds() {
+  if (typeof window === 'undefined') {
+    return { minX: MARGIN_X, maxX: 300, minY: MARGIN_TOP, maxY: 500 };
+  }
+  const minX = MARGIN_X;
+  const maxX = Math.max(minX, window.innerWidth - FAB_SIZE - MARGIN_X);
+  const minY = MARGIN_TOP;
+  const maxY = Math.max(minY, window.innerHeight - FAB_SIZE - MARGIN_BOTTOM);
+  return { minX, maxX, minY, maxY };
+}
+
+function ratioToPixels(ratio: QrFabPosition): { left: number; top: number } {
+  const { minX, maxX, minY, maxY } = getBounds();
+  const x = clampRatio(ratio.x);
+  const y = clampRatio(ratio.y);
+  return {
+    left: Math.round(minX + x * (maxX - minX)),
+    top: Math.round(minY + y * (maxY - minY)),
+  };
+}
+
+function pixelsToRatio(left: number, top: number): QrFabPosition {
+  const { minX, maxX, minY, maxY } = getBounds();
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+  return {
+    x: spanX > 0 ? Number(clampRatio((left - minX) / spanX).toFixed(4)) : 1,
+    y: spanY > 0 ? Number(clampRatio((top - minY) / spanY).toFixed(4)) : 0.78,
+  };
+}
+
+export function FloatingQrFab({
+  position,
+  onPositionChange,
+  onScan,
+}: FloatingQrFabProps) {
+  const [coords, setCoords] = useState<{ left: number; top: number }>(() =>
+    ratioToPixels(position)
+  );
+  const [isDragging, setIsDragging] = useState(false);
+
+  const draggingRef = useRef<{
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    startLeft: number;
+    startTop: number;
+    moved: boolean;
+  } | null>(null);
+
+  const coordsRef = useRef(coords);
+  coordsRef.current = coords;
+
+  useEffect(() => {
+    if (draggingRef.current) return;
+    setCoords(ratioToPixels(position));
+  }, [position.x, position.y]);
+
+  useEffect(() => {
+    const handleResize = () => {
+      if (draggingRef.current) return;
+      setCoords(ratioToPixels(position));
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, [position]);
+
+  const handlePointerDown = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    draggingRef.current = {
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startLeft: coordsRef.current.left,
+      startTop: coordsRef.current.top,
+      moved: false,
+    };
+  }, []);
+
+  const handlePointerMove = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
+    const drag = draggingRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+
+    const dx = e.clientX - drag.startClientX;
+    const dy = e.clientY - drag.startClientY;
+
+    if (!drag.moved && Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX) {
+      drag.moved = true;
+      setIsDragging(true);
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(12);
+      }
+    }
+
+    if (!drag.moved) return;
+
+    const { minX, maxX, minY, maxY } = getBounds();
+    const nextLeft = Math.max(minX, Math.min(maxX, Math.round(drag.startLeft + dx)));
+    const nextTop = Math.max(minY, Math.min(maxY, Math.round(drag.startTop + dy)));
+    setCoords({ left: nextLeft, top: nextTop });
+  }, []);
+
+  const finishPointer = useCallback(
+    (e: React.PointerEvent<HTMLButtonElement>, cancelled: boolean) => {
+      const drag = draggingRef.current;
+      if (!drag || drag.pointerId !== e.pointerId) return;
+      draggingRef.current = null;
+      setIsDragging(false);
+
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+
+      if (drag.moved) {
+        const nextRatio = pixelsToRatio(coordsRef.current.left, coordsRef.current.top);
+        onPositionChange(nextRatio);
+        return;
+      }
+
+      if (!cancelled) {
+        onScan();
+      }
+    },
+    [onPositionChange, onScan]
+  );
+
+  return (
+    <button
+      type="button"
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={(e) => finishPointer(e, false)}
+      onPointerCancel={(e) => finishPointer(e, true)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onScan();
+        }
+      }}
+      style={{
+        transform: `translate3d(${coords.left}px, ${coords.top}px, 0)`,
+      }}
+      aria-label="Escanear QR (toca para escanear o arrastra para mover)"
+      title="Escanear QR · Arrastra para mover"
+      className={`fixed left-0 top-0 z-40 w-14 h-14 rounded-2xl bg-blue-700 hover:bg-blue-800 text-white shadow-xl shadow-blue-950/30 border border-blue-500/40 flex flex-col items-center justify-center gap-0.5 touch-none select-none cursor-grab active:cursor-grabbing transition-transform duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
+        isDragging ? 'scale-110 ring-4 ring-blue-500/30' : ''
+      }`}
+    >
+      <ScanLine className="w-5 h-5" />
+      <span className="text-[10px] font-bold tracking-tight leading-none">QR</span>
+    </button>
+  );
+}

@@ -49,14 +49,14 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
         </div>
         <div className="min-w-0">
           <h2 className="text-base font-bold text-slate-900">
-            Acceso directo en handheld (PWA)
+            Instalar aplicación
           </h2>
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5 leading-relaxed">
             {isInstallable
-              ? 'Instala Marbete Digital Picking en la pantalla principal del Zebra TC26 para abrirla a pantalla completa.'
+              ? 'Agrega la app a tu pantalla principal para abrirla sin barra de navegador.'
               : isIOS
-                ? 'Agrega la aplicación a la pantalla de inicio desde Safari para abrirla como app.'
-                : 'En Chrome del handheld Android (Zebra TC26), abre el menú ⋮ y selecciona "Instalar aplicación" o "Agregar a la pantalla principal".'}
+                ? 'En Safari, toca Compartir y elige "Agregar a inicio".'
+                : 'En Chrome, abre el menú ⋮ y selecciona "Instalar aplicación".'}
           </p>
         </div>
       </div>

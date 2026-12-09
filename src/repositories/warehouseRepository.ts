@@ -1,21 +1,34 @@
 import type {
+  AssignResponsibleRangeInput,
+  AssignResponsibleRangeResult,
+  AssignSkuRangeInput,
+  AssignSkuRangeResult,
   AuditMovementEntry,
   CreateLocatorInput,
+  CreateLocatorRangeInput,
+  CreateLocatorRangeResult,
   CreateMovementInput,
   CreateUserInput,
+  DeleteLocatorRangeInput,
+  DeleteLocatorRangeResult,
   Locator,
   LocatorMovement,
+  LocatorRealtimeDelta,
   LoginInput,
   MarbeteData,
+  QrFabPosition,
+  RackLetter,
   SessionStatus,
   UpdateLocatorInput,
   UpdateUserInput,
   UserProfile,
+  WarehouseActivityEvent,
+  WarehouseSummaryData,
 } from '../types/warehouse';
 
 /**
  * Contrato de persistencia desacoplado.
- * Implementación actual: 100% Supabase (usuarios, sesiones, localizadores Rack A, movimientos y Realtime).
+ * Implementación actual: 100% Supabase (usuarios, sesiones, localizadores Racks A–L, movimientos y Realtime).
  */
 export interface IWarehouseRepository {
   getSessionStatus(): Promise<SessionStatus>;
@@ -30,16 +43,32 @@ export interface IWarehouseRepository {
 
   updateUser(targetUid: string, input: UpdateUserInput): Promise<UserProfile>;
 
+  fetchSummary(responsibleOnly?: boolean): Promise<WarehouseSummaryData>;
+
+  fetchLocatorsByRack(rack: RackLetter | 'TODOS'): Promise<Locator[]>;
+
   fetchRackALocators(): Promise<Locator[]>;
+
+  subscribeLocatorChanges(onDelta: (delta: LocatorRealtimeDelta) => void): () => void;
 
   subscribeRackALocators(
     onData: (locators: Locator[]) => void,
     onError?: (err: Error) => void
   ): () => void;
 
-  checkUbicacionAvailable(ubicacion: string, excludeId?: string): Promise<boolean>;
+  checkUbicacionAvailable(ubicacion: string, sku?: string, excludeId?: string): Promise<boolean>;
 
   createLocator(input: CreateLocatorInput): Promise<Locator>;
+
+  createLocatorRange(input: CreateLocatorRangeInput): Promise<CreateLocatorRangeResult>;
+
+  deleteLocatorRange(input: DeleteLocatorRangeInput): Promise<DeleteLocatorRangeResult>;
+
+  assignResponsibleRange(
+    input: AssignResponsibleRangeInput
+  ): Promise<AssignResponsibleRangeResult>;
+
+  assignSkuRange(input: AssignSkuRangeInput): Promise<AssignSkuRangeResult>;
 
   updateLocator(input: UpdateLocatorInput): Promise<Locator>;
 
@@ -62,4 +91,12 @@ export interface IWarehouseRepository {
     locatorId: string,
     input: CreateMovementInput
   ): Promise<{ locator: Locator; movement: LocatorMovement }>;
+
+  getQrFabPosition(): Promise<QrFabPosition | null>;
+
+  saveQrFabPosition(position: QrFabPosition): Promise<void>;
+
+  checkHasResponsibilities(): Promise<boolean>;
+
+  subscribeActivityEvents(onEvent: (event: WarehouseActivityEvent) => void): () => void;
 }

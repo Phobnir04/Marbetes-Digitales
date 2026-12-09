@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   Download,
   FileSpreadsheet,
-  FlaskConical,
   Upload,
   X,
 } from 'lucide-react';
@@ -23,7 +22,6 @@ import {
 interface CsvImportModalProps {
   open: boolean;
   existingLocators: Locator[];
-  teamNames?: string[];
   onClose: () => void;
   onImportValid: (items: CreateLocatorInput[]) => Promise<number>;
 }
@@ -32,53 +30,6 @@ interface ParsedCsvRow {
   rowNumber: number;
   payload: CreateLocatorInput;
   errors: string[];
-}
-
-function addDaysIso(offsetDays: number): string {
-  const dt = new Date();
-  dt.setDate(dt.getDate() + offsetDays);
-  const y = dt.getFullYear();
-  const m = String(dt.getMonth() + 1).padStart(2, '0');
-  const d = String(dt.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-function buildPilotCsvText(existingLocators: Locator[], teamNames: string[]): string {
-  const occupied = new Set(existingLocators.map((l) => l.ubicacion));
-  const freeSlots: string[] = [];
-  for (let b = 1; b <= 54 && freeSlots.length < 10; b++) {
-    const code = `A-${String(b).padStart(2, '0')}-1`;
-    if (!occupied.has(code)) {
-      freeSlots.push(code);
-    }
-  }
-  for (let b = 1; b <= 54 && freeSlots.length < 10; b++) {
-    const fallback = `A-${String(b).padStart(2, '0')}-1`;
-    if (!freeSlots.includes(fallback)) {
-      freeSlots.push(fallback);
-    }
-  }
-
-  const respA = teamNames[0] || 'Ana López';
-  const respB = teamNames[1] || respA;
-
-  const pilotRows = [
-    [freeSlots[0], 'SKU-1001-BLK', 'LOT-PIL-01', addDaysIso(240), 'CH', 30, respA, 'Piloto normal 1 · Playera negra'],
-    [freeSlots[1], 'SKU-1002-AZ', 'LOT-PIL-02', addDaysIso(310), 'M', 40, respA, 'Piloto normal 2 · Camisa azul'],
-    [freeSlots[2], 'SKU-1003-GR', 'LOT-PIL-03', addDaysIso(195), 'G', 25, respB, 'Piloto normal 3 · Pantalón gris'],
-    [freeSlots[3], 'SKU-1004-BL', 'LOT-PIL-04', addDaysIso(365), 'XG', 20, respB, 'Piloto normal 4 · Bata blanca'],
-    [freeSlots[4], 'SKU-1005-RJ', '', '', '', 35, respA, 'Sin lote, caducidad ni talla · Accesorio genérico'],
-    [freeSlots[5], 'SKU-1006-NV', 'LOT-PIL-06', '', 'M', 24, respB, 'Sin caducidad · Chaleco marino'],
-    [freeSlots[6], 'SKU-2001-FEF', 'LOT-FEFO-01', addDaysIso(10), 'M', 18, respA, 'Caso FEFO crítico · Vence en 10 días'],
-    [freeSlots[7], 'SKU-2002-FEF', 'LOT-FEFO-02', addDaysIso(24), 'G', 15, respB, 'Caso FEFO próximo · Vence en 24 días'],
-    [freeSlots[8], 'SKU-3001-CAD', 'LOT-CAD-01', addDaysIso(-15), 'CH', 12, respA, 'Caso Caducado · Bloqueo Poka-Yoke'],
-    [freeSlots[9], 'SKU-4001-BAJ', '', '', '', 2, respB, 'Caso Saldo bajo sin lote/cad./talla'],
-  ];
-
-  const header =
-    '\uFEFFUbicación,SKU,Lote,Caducidad,Talla,Cantidad Inicial,Responsable Fijo,Descripción';
-  const lines = pilotRows.map((cols) => cols.join(','));
-  return [header, ...lines].join('\r\n') + '\r\n';
 }
 
 function parseCsvLine(line: string): string[] {
@@ -109,7 +60,6 @@ function parseCsvLine(line: string): string[] {
 export function CsvImportModal({
   open,
   existingLocators,
-  teamNames = [],
   onClose,
   onImportValid,
 }: CsvImportModalProps) {
@@ -147,7 +97,7 @@ export function CsvImportModal({
 
     if (lines.length < 2) {
       setRows([]);
-      setParseError('El archivo debe incluir una fila de encabezados y al menos 1 registro.');
+      setParseError('El archivo debe tener encabezados y al menos 1 fila.');
       return;
     }
 
@@ -169,7 +119,7 @@ export function CsvImportModal({
     ) {
       setRows([]);
       setParseError(
-        'Encabezados obligatorios: Ubicación, SKU, Cantidad Inicial, Responsable Fijo. (Opcionales: Lote, Caducidad, Talla, Descripción).'
+        'Faltan columnas obligatorias: Ubicación, SKU, Cantidad Inicial, Responsable Fijo.'
       );
       return;
     }
@@ -196,10 +146,12 @@ export function CsvImportModal({
       const validation = validateLocatorForm(payload, existingLocators);
       const errList = Object.values(validation).filter((v): v is string => Boolean(v));
 
-      if (rawUbicacion && seenInFile.has(rawUbicacion)) {
-        errList.push(`Ubicación ${rawUbicacion} duplicada dentro del archivo.`);
-      } else if (rawUbicacion) {
-        seenInFile.add(rawUbicacion);
+      const compositeKey =
+        rawUbicacion && payload.sku ? `${rawUbicacion}::${payload.sku}` : '';
+      if (compositeKey && seenInFile.has(compositeKey)) {
+        errList.push(`SKU ${payload.sku} repetido para ${rawUbicacion} en el archivo.`);
+      } else if (compositeKey) {
+        seenInFile.add(compositeKey);
       }
 
       parsedRows.push({
@@ -215,7 +167,7 @@ export function CsvImportModal({
   const handleFile = (file: File | undefined) => {
     if (!file) return;
     if (!file.name.toLowerCase().endsWith('.csv') && file.type !== 'text/csv') {
-      setParseError('Selecciona un archivo con extensión .csv.');
+      setParseError('Elige un archivo con extensión .csv');
       return;
     }
     const reader = new FileReader();
@@ -223,7 +175,7 @@ export function CsvImportModal({
       processCsvText(file.name, String(reader.result ?? ''));
     };
     reader.onerror = () => {
-      setParseError('No se pudo leer el archivo seleccionado.');
+      setParseError('No se pudo leer el archivo.');
     };
     reader.readAsText(file, 'utf-8');
   };
@@ -235,30 +187,15 @@ export function CsvImportModal({
     const csv =
       '\uFEFFUbicación,SKU,Lote,Caducidad,Talla,Cantidad Inicial,Responsable Fijo,Descripción\r\n' +
       'A-15-1,SKU-1040-AZ,LOT-2026-01,2027-06-30,M,24,Ana López,Camisa operativa azul\r\n' +
-      'A-16-1,SKU-GEN-02,,,,15,Ana López,Accesorio genérico sin lote ni caducidad\r\n';
+      'B-04-1,SKU-GEN-02,,,,15,Ana López,Producto en Rack B\r\n' +
+      'B-04-1,SKU-GEN-03,,,,10,Ana López,Segundo SKU en B-04-1\r\n';
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'plantilla-localizadores-rack-a.csv';
+    a.download = 'plantilla-racks-a-l.csv';
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-
-  const handleDownloadPilotCsv = () => {
-    const csv = buildPilotCsvText(existingLocators, teamNames);
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'piloto-fase1-rack-a.csv';
-    a.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-
-  const handlePreviewPilotCsv = () => {
-    const csv = buildPilotCsvText(existingLocators, teamNames);
-    processCsvText('piloto-fase1-rack-a.csv (10 casos)', csv);
   };
 
   const handleConfirmImport = async () => {
@@ -308,10 +245,10 @@ export function CsvImportModal({
                 </div>
                 <div>
                   <h2 id="csv-import-title" className="text-lg font-bold text-slate-900">
-                    Carga masiva CSV · Rack A
+                    Subir archivo CSV
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Valida ubicaciones disponibles antes de crear marbetes en Supabase
+                    Carga localizadores de Racks A–L (acepta varios SKUs por ubicación)
                   </p>
                 </div>
               </div>
@@ -319,7 +256,7 @@ export function CsvImportModal({
                 type="button"
                 disabled={importing}
                 onClick={onClose}
-                aria-label="Cerrar importación CSV"
+                aria-label="Cerrar"
                 className="min-w-[44px] min-h-[44px] rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -327,7 +264,6 @@ export function CsvImportModal({
             </div>
 
             <div className="p-6 overflow-y-auto space-y-5">
-              {/* Dropzone */}
               <div
                 onDragOver={(e) => {
                   e.preventDefault();
@@ -368,47 +304,29 @@ export function CsvImportModal({
                   <Upload className="w-5 h-5" />
                 </div>
                 <p className="text-sm font-bold text-slate-900">
-                  {fileName ? `Archivo cargado: ${fileName}` : 'Arrastra tu archivo .CSV aquí o toca para elegir'}
+                  {fileName ? fileName : 'Toca aquí o arrastra tu archivo .CSV'}
                 </p>
                 <p className="text-xs text-slate-500 mt-1">
-                  Obligatorias: Ubicación, SKU, Cantidad Inicial, Responsable Fijo · Opcionales: Lote, Caducidad (AAAA-MM-DD), Talla, Descripción
+                  Obligatorias: Ubicación, SKU, Cantidad Inicial, Responsable · Opcionales: Lote, Caducidad, Talla, Descripción
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleDownloadTemplate}
-                    className="min-h-[40px] px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Plantilla vacía</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDownloadPilotCsv}
-                    className="min-h-[40px] px-3.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Descargar CSV piloto (10)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handlePreviewPilotCsv}
-                    className="min-h-[40px] px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <FlaskConical className="w-3.5 h-3.5" />
-                    <span>Previsualizar piloto</span>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={handleDownloadTemplate}
+                  className="min-h-[42px] px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Descargar plantilla (.csv)</span>
+                </button>
                 {rows.length > 0 && (
                   <button
                     type="button"
                     onClick={resetState}
                     className="text-xs font-semibold text-slate-500 hover:text-slate-900 cursor-pointer"
                   >
-                    Limpiar archivo
+                    Quitar archivo
                   </button>
                 )}
               </div>
@@ -424,13 +342,13 @@ export function CsvImportModal({
                 <div className="space-y-3">
                   <div className="grid grid-cols-2 gap-3">
                     <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200">
-                      <p className="text-xs text-emerald-700 font-medium">Listos para importar</p>
+                      <p className="text-xs text-emerald-700 font-medium">Listos para subir</p>
                       <p className="font-mono text-2xl font-bold text-emerald-900 tabular-nums">
                         {validRows.length}
                       </p>
                     </div>
                     <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200">
-                      <p className="text-xs text-rose-700 font-medium">Con errores (omitidos)</p>
+                      <p className="text-xs text-rose-700 font-medium">Con error (omitidos)</p>
                       <p className="font-mono text-2xl font-bold text-rose-900 tabular-nums">
                         {invalidRows.length}
                       </p>
@@ -442,12 +360,12 @@ export function CsvImportModal({
                       const exp = getExpirationStatus(r.payload.caducidad);
                       const statusNote =
                         exp.status === 'expired'
-                          ? 'Caducado (Poka-Yoke)'
+                          ? 'Caducado'
                           : exp.status === 'soon'
-                            ? `FEFO (${exp.label})`
+                            ? exp.label
                             : r.payload.cantidadInicial <= 2
                               ? 'Saldo bajo'
-                              : 'Normal';
+                              : 'Listo';
                       return (
                         <div key={r.rowNumber} className="px-4 py-2.5 flex items-start justify-between gap-3 text-xs">
                           <div className="min-w-0">
@@ -464,21 +382,10 @@ export function CsvImportModal({
                                   r.payload.lote ? `Lote ${r.payload.lote}` : '',
                                   r.payload.caducidad ? `Cad. ${r.payload.caducidad}` : '',
                                   r.payload.responsableFijo,
+                                  statusNote,
                                 ]
                                   .filter(Boolean)
-                                  .join(' · ')}{' '}
-                                ·{' '}
-                                <span
-                                  className={
-                                    exp.status === 'expired'
-                                      ? 'font-semibold text-rose-700'
-                                      : exp.status === 'soon'
-                                        ? 'font-semibold text-amber-700'
-                                        : 'text-slate-600'
-                                  }
-                                >
-                                  {statusNote}
-                                </span>
+                                  .join(' · ')}
                               </p>
                             )}
                           </div>
@@ -512,8 +419,8 @@ export function CsvImportModal({
                 className="min-h-[46px] px-5 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
               >
                 {importing
-                  ? 'Importando...'
-                  : `Importar ${validRows.length} localizador${validRows.length === 1 ? '' : 'es'}`}
+                  ? 'Subiendo...'
+                  : `Subir ${validRows.length} localizador${validRows.length === 1 ? '' : 'es'}`}
               </motion.button>
             </div>
           </motion.div>

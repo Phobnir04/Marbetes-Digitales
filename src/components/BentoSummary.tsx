@@ -4,57 +4,72 @@ import {
   AlertTriangle,
   ArrowRight,
   Boxes,
-  HelpCircle,
+  CheckCircle2,
+  ChevronRight,
   PackageX,
-  QrCode,
-  ShieldCheck,
+  ScanLine,
 } from 'lucide-react';
-import type { Locator, UserRole } from '../types/warehouse';
+import type { Locator, WarehouseSummaryData } from '../types/warehouse';
 import { getExpirationStatus } from '../utils/expiration';
-import { getRoleLabel, type RolePermissions } from '../utils/roles';
-import { extractBayNumber } from '../utils/validation';
+import { isLocatorEmpty } from '../utils/validation';
 import { InventoryHealthPieChart, StockByZoneBarChart } from './ui/Charts';
-import { Badge, EmptyState, Popover, Tooltip } from './ui/Primitives';
+import { Badge, EmptyState } from './ui/Primitives';
 
-export type RackStockFilterPreset = 'todos' | 'con_saldo' | 'por_vencer' | 'agotados';
+export type RackStockFilterPreset = 'todos' | 'con_saldo' | 'por_vencer' | 'agotados' | 'vacios';
 
 interface BentoSummaryProps {
   locators: Locator[];
+  summaryData?: WarehouseSummaryData | null;
   loading: boolean;
-  userRole: UserRole;
-  permissions: RolePermissions;
+  responsibleOnly?: boolean;
+  responsibleUserName?: string;
+  hideScannerButton?: boolean;
   onGoToRack: (presetFilter?: RackStockFilterPreset) => void;
-  onViewDetail: (locator: Locator) => void;
-  onShowQr: (locator: Locator) => void;
+  onOpenMarbete: (locator: Locator) => void;
+  onOpenScanner: () => void;
 }
 
 export function BentoSummary({
   locators,
+  summaryData,
   loading,
-  userRole,
-  permissions,
+  responsibleOnly = false,
+  responsibleUserName,
+  hideScannerButton = false,
   onGoToRack,
-  onViewDetail,
-  onShowQr,
+  onOpenMarbete,
+  onOpenScanner,
 }: BentoSummaryProps) {
   const stats = useMemo(() => {
-    const totalLocators = locators.length;
+    if (summaryData) {
+      return {
+        skuCount: summaryData.skuCount,
+        emptyCount: summaryData.emptyCount,
+        uniqueLocations: summaryData.uniqueLocations,
+        totalSaldo: summaryData.totalSaldo,
+        totalInicial: summaryData.totalInicial,
+        withStockCount: summaryData.withStockCount,
+        depletedCount: summaryData.depletedCount,
+        expiringCount: summaryData.soonCount + summaryData.expiredCount,
+        recent: summaryData.recent,
+      };
+    }
+
+    const emptyCount = locators.filter((l) => isLocatorEmpty(l)).length;
+    const skuCount = locators.length - emptyCount;
+    const uniqueLocations = new Set(locators.map((l) => l.ubicacion)).size;
     const totalSaldo = locators.reduce((sum, l) => sum + l.saldoActual, 0);
     const totalInicial = locators.reduce((sum, l) => sum + l.cantidadInicial, 0);
-    const uniqueBays = new Set(
-      locators.map((l) => extractBayNumber(l.ubicacion)).filter((n) => n > 0)
-    );
-    const uniqueResponsibles = new Set(
-      locators.map((l) => l.responsableFijo.trim()).filter(Boolean)
-    );
-    const depletedCount = locators.filter((l) => l.saldoActual === 0).length;
-    const expiringCount = locators.filter(
-      (l) => getExpirationStatus(l.caducidad).status !== 'ok'
+    const withStockCount = locators.filter((l) => l.saldoActual > 0).length;
+    const depletedCount = locators.filter(
+      (l) => !isLocatorEmpty(l) && l.saldoActual === 0
     ).length;
-    const stockRatio =
-      totalInicial > 0 ? Math.round((totalSaldo / totalInicial) * 100) : 0;
+    const expiringCount = locators.filter(
+      (l) => !isLocatorEmpty(l) && getExpirationStatus(l.caducidad).status !== 'ok'
+    ).length;
 
     const recent = [...locators]
+      .filter((l) => !isLocatorEmpty(l))
       .sort((a, b) => {
         const tA = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
         const tB = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
@@ -63,58 +78,31 @@ export function BentoSummary({
       .slice(0, 4);
 
     return {
-      totalLocators,
+      skuCount,
+      emptyCount,
+      uniqueLocations,
       totalSaldo,
       totalInicial,
-      stockRatio,
+      withStockCount,
       depletedCount,
       expiringCount,
-      baysCount: uniqueBays.size,
-      responsiblesCount: uniqueResponsibles.size,
       recent,
     };
-  }, [locators]);
+  }, [locators, summaryData]);
 
   return (
     <div className="space-y-6">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight text-balance">
-            Resumen operativo · Rack A
-          </h1>
-          <p className="text-sm text-slate-600 mt-1">
-            Control visual de saldos, caducidades FEFO y trazabilidad · A-01-1 hasta A-54-1
+      <div>
+        <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight text-balance">
+          {responsibleOnly ? 'Mi resumen · Racks A–L' : 'Resumen · Racks A–L'}
+        </h1>
+        {responsibleOnly && responsibleUserName && (
+          <p className="text-xs sm:text-sm text-slate-500 mt-1">
+            Localizadores a cargo de <span className="font-semibold text-slate-800">{responsibleUserName}</span>
           </p>
-        </div>
-
-        <Popover
-          ariaLabel="Guía rápida operativa"
-          trigger={
-            <button
-              type="button"
-              aria-label="Ayuda operativa FEFO y Rack A"
-              className="min-w-[44px] min-h-[44px] px-3 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer"
-            >
-              <HelpCircle className="w-4 h-4 text-blue-700" />
-              <span className="hidden sm:inline">Guía FEFO</span>
-            </button>
-          }
-        >
-          <div className="space-y-2.5 text-xs text-slate-600">
-            <p className="font-bold text-slate-900 text-sm">Reglas de operación Rack A</p>
-            <p>
-              <strong className="text-slate-900">FEFO:</strong> Primero en caducar, primero en salir.
-              Las ubicaciones con menos de 30 días se resaltan en ámbar.
-            </p>
-            <p>
-              <strong className="text-slate-900">Stock híbrido:</strong> Cada descuento descuenta saldo
-              y crea un registro inmutable en bitácora; nunca permite saldos negativos.
-            </p>
-          </div>
-        </Popover>
+        )}
       </div>
 
-      {/* Bento Grid KPI */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-4 sm:gap-5">
         <motion.div
           initial={{ opacity: 0, y: 12 }}
@@ -133,13 +121,25 @@ export function BentoSummary({
 
           <div className="relative z-10 flex items-start justify-between gap-4">
             <div>
-              <p className="text-xs font-medium text-blue-200">Localizadores activos en Rack A</p>
-              <div className="flex items-baseline gap-3 mt-2">
+              <p className="text-xs font-medium text-blue-200">
+                {responsibleOnly ? 'Mis ubicaciones asignadas' : 'Ubicaciones ocupadas (A–L)'}
+              </p>
+              <div className="flex items-baseline gap-2.5 mt-2">
                 <span className="font-mono text-4xl sm:text-5xl font-bold tabular-nums tracking-tight">
-                  {loading ? '—' : stats.totalLocators}
+                  {loading ? '—' : stats.uniqueLocations}
                 </span>
-                <span className="text-sm text-slate-300">marbetes digitales</span>
+                {!responsibleOnly && (
+                  <span className="font-mono text-lg text-slate-400 tabular-nums">/ 648</span>
+                )}
               </div>
+              {!loading && (stats.skuCount > 0 || stats.emptyCount > 0) && (
+                <p className="text-xs text-slate-300 mt-1 font-mono tabular-nums">
+                  {stats.skuCount} {stats.skuCount === 1 ? 'SKU' : 'SKUs'}
+                  {stats.emptyCount > 0
+                    ? ` · ${stats.emptyCount} ${stats.emptyCount === 1 ? 'vacío' : 'vacíos'}`
+                    : ''}
+                </p>
+              )}
             </div>
             <div className="w-11 h-11 rounded-2xl bg-white/10 flex items-center justify-center shrink-0">
               <Boxes className="w-5 h-5 text-blue-300" />
@@ -149,43 +149,35 @@ export function BentoSummary({
           <div className="relative z-10 mt-8 pt-5 border-t border-white/10 flex flex-wrap items-center justify-between gap-4">
             <div className="flex flex-wrap items-center gap-6">
               <div>
-                <p className="text-xs text-slate-400">Saldo disponible</p>
+                <p className="text-xs text-slate-400">Disponibles</p>
                 <p className="font-mono text-xl font-bold tabular-nums">
                   {loading ? '—' : stats.totalSaldo}{' '}
                   <span className="text-xs font-normal text-slate-400">pzs</span>
                 </p>
               </div>
               <div>
-                <p className="text-xs text-slate-400">Cantidad inicial</p>
+                <p className="text-xs text-slate-400">Iniciales</p>
                 <p className="font-mono text-xl font-bold tabular-nums">
                   {loading ? '—' : stats.totalInicial}{' '}
                   <span className="text-xs font-normal text-slate-400">pzs</span>
                 </p>
               </div>
-              <div>
-                <div className="flex items-center gap-1">
-                  <p className="text-xs text-slate-400">Ocupación</p>
-                  <Tooltip content="Porcentaje del inventario inicial que permanece disponible en anaquel." />
-                </div>
-                <p className="font-mono text-xl font-bold tabular-nums text-blue-300">
-                  {loading ? '—' : `${stats.stockRatio}%`}
-                </p>
-              </div>
             </div>
 
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.96 }}
-              onClick={() => onGoToRack('todos')}
-              className="min-h-[46px] px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <span>Abrir Rack A</span>
-              <ArrowRight className="w-4 h-4" />
-            </motion.button>
+            {!hideScannerButton && (
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.96 }}
+                onClick={onOpenScanner}
+                className="min-h-[46px] px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ScanLine className="w-4 h-4" />
+                <span>Escanear QR</span>
+              </motion.button>
+            )}
           </div>
         </motion.div>
 
-        {/* Tarjetas KPI accionables */}
         <div className="md:col-span-5 grid grid-cols-2 gap-4 sm:gap-5">
           <motion.button
             type="button"
@@ -222,7 +214,7 @@ export function BentoSummary({
                 {loading ? '—' : stats.expiringCount}
               </p>
               <p className="text-xs font-medium text-slate-600 mt-1">
-                Alertas FEFO (por vencer o cad.)
+                Por vencer o caducados
               </p>
             </div>
           </motion.button>
@@ -262,45 +254,50 @@ export function BentoSummary({
                 {loading ? '—' : stats.depletedCount}
               </p>
               <p className="text-xs font-medium text-slate-600 mt-1">
-                Localizadores agotados (0 pzs)
+                Agotados (0 pzs)
               </p>
             </div>
           </motion.button>
 
-          <motion.div
+          <motion.button
+            type="button"
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.25, delay: 0.13, ease: [0.16, 1, 0.3, 1] }}
-            className="col-span-2 bg-white rounded-3xl border border-slate-200/90 p-5 space-y-2.5"
+            whileHover={{ y: -2 }}
+            whileTap={{ scale: 0.98 }}
+            onClick={() => onGoToRack('con_saldo')}
+            className="col-span-2 bg-white hover:bg-slate-50 rounded-3xl border border-slate-200/90 p-5 flex items-center justify-between gap-3 transition-colors cursor-pointer"
           >
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2 min-w-0">
-                <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0" />
-                <p className="text-sm font-bold text-slate-900 truncate">
-                  Perfil {getRoleLabel(userRole)}
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
+                <CheckCircle2 className="w-5 h-5" />
+              </div>
+              <div className="text-left min-w-0">
+                <p className="text-sm font-bold text-slate-900">
+                  Listos para surtir
+                </p>
+                <p className="text-xs text-slate-500">
+                  Ver ubicaciones con piezas disponibles
                 </p>
               </div>
-              <span className="font-mono text-xs text-slate-500 tabular-nums shrink-0">
-                {loading ? '—' : `${stats.baysCount}/54 columnas · ${stats.responsiblesCount} resp.`}
-              </span>
             </div>
-            <p className="text-xs text-slate-500 leading-relaxed">
-              {permissions.capabilitiesSummary[0]}
-              {permissions.capabilitiesSummary[1]
-                ? ` · ${permissions.capabilitiesSummary[1]}`
-                : ''}
-            </p>
-          </motion.div>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="font-mono text-2xl font-bold text-slate-900 tabular-nums">
+                {loading ? '—' : stats.withStockCount}
+              </span>
+              <ArrowRight className="w-4 h-4 text-slate-400" />
+            </div>
+          </motion.button>
         </div>
 
-        {/* Gráficas interactivas reales: Bar Chart + Donut/Pie Chart */}
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.25, delay: 0.15, ease: [0.16, 1, 0.3, 1] }}
           className="md:col-span-7"
         >
-          <StockByZoneBarChart locators={locators} loading={loading} />
+          <StockByZoneBarChart locators={locators} summaryData={summaryData} loading={loading} />
         </motion.div>
 
         <motion.div
@@ -311,26 +308,21 @@ export function BentoSummary({
         >
           <InventoryHealthPieChart
             locators={locators}
+            summaryData={summaryData}
             loading={loading}
             onSelectFilter={(preset) => onGoToRack(preset)}
           />
         </motion.div>
 
-        {/* Actividad reciente */}
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.25, delay: 0.2, ease: [0.16, 1, 0.3, 1] }}
           className="md:col-span-12 bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-6"
         >
-          <div className="mb-4">
-            <h2 className="text-base sm:text-lg font-bold text-slate-900">
-              Actividad reciente en Rack A
-            </h2>
-            <p className="text-xs text-slate-500">
-              Toca cualquier fila para abrir el panel de detalle del localizador
-            </p>
-          </div>
+          <h2 className="text-base sm:text-lg font-bold text-slate-900 mb-3">
+            Últimos actualizados
+          </h2>
 
           {loading ? (
             <div className="space-y-3">
@@ -341,9 +333,9 @@ export function BentoSummary({
           ) : stats.recent.length === 0 ? (
             <EmptyState
               icon={<Boxes className="w-6 h-6" />}
-              title="Aún no hay localizadores registrados"
-              description="Cuando se den de alta marbetes en Rack A aparecerán aquí para seguimiento rápido."
-              actionLabel="Ir a Rack A"
+              title="Sin localizadores registrados"
+              description="Registra el primero en la pestaña Racks."
+              actionLabel="Ir a Racks"
               onAction={() => onGoToRack('todos')}
             />
           ) : (
@@ -351,15 +343,13 @@ export function BentoSummary({
               {stats.recent.map((loc) => {
                 const exp = getExpirationStatus(loc.caducidad);
                 return (
-                  <div
+                  <button
                     key={loc.id}
-                    className="py-3.5 first:pt-1 last:pb-1 flex items-center justify-between gap-4"
+                    type="button"
+                    onClick={() => onOpenMarbete(loc)}
+                    className="w-full py-3.5 first:pt-1 last:pb-1 flex items-center justify-between gap-4 text-left hover:bg-slate-50/70 rounded-xl px-2 -mx-2 transition-colors cursor-pointer"
                   >
-                    <button
-                      type="button"
-                      onClick={() => onViewDetail(loc)}
-                      className="min-w-0 flex-1 text-left cursor-pointer hover:opacity-80 transition-opacity"
-                    >
+                    <div className="min-w-0 flex-1">
                       <div className="flex items-center flex-wrap gap-x-2.5 gap-y-1">
                         <span className="font-mono text-base font-bold text-slate-900 tabular-nums">
                           {loc.ubicacion}
@@ -378,14 +368,14 @@ export function BentoSummary({
                         {[
                           loc.lote ? `Lote ${loc.lote}` : '',
                           loc.talla ? `Talla ${loc.talla}` : '',
-                          `Resp. ${loc.responsableFijo}`,
+                          loc.responsableFijo,
                         ]
                           .filter(Boolean)
                           .join(' · ')}
                       </p>
-                    </button>
+                    </div>
 
-                    <div className="flex items-center gap-2.5 shrink-0">
+                    <div className="flex items-center gap-2 shrink-0">
                       <div className="text-right">
                         <span
                           className={`font-mono text-base font-bold tabular-nums ${
@@ -396,19 +386,9 @@ export function BentoSummary({
                         </span>
                         <span className="text-xs text-slate-400 ml-1">pzs</span>
                       </div>
-
-                      {permissions.canGenerateQr && (
-                        <button
-                          type="button"
-                          onClick={() => onShowQr(loc)}
-                          aria-label={`Ver QR de ${loc.ubicacion}`}
-                          className="min-w-[44px] min-h-[44px] rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 flex items-center justify-center transition-colors cursor-pointer"
-                        >
-                          <QrCode className="w-4 h-4" />
-                        </button>
-                      )}
+                      <ChevronRight className="w-4 h-4 text-slate-300" aria-hidden="true" />
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>

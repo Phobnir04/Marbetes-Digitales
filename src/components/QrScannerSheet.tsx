@@ -118,7 +118,7 @@ export function QrScannerSheet({ open, onClose, onDetected }: QrScannerSheetProp
 
     const startCamera = async () => {
       if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-        setCameraError('Tu navegador no permite acceso a la cámara. Usa el lector TC26 o escribe la ubicación.');
+        setCameraError('No se puede acceder a la cámara. Usa el lector o escribe la ubicación.');
         return;
       }
 
@@ -194,7 +194,7 @@ export function QrScannerSheet({ open, onClose, onDetected }: QrScannerSheetProp
                   if (handlePayload(decoded.data)) {
                     return;
                   }
-                  setErrorMsg('El QR escaneado no corresponde a un marbete de Rack A.');
+                  setErrorMsg('El QR escaneado no corresponde a un marbete válido.');
                 }
               }
             }
@@ -230,13 +230,13 @@ export function QrScannerSheet({ open, onClose, onDetected }: QrScannerSheetProp
     e.preventDefault();
     setErrorMsg(null);
     if (!scanInput.trim()) {
-      setErrorMsg('Escanea un QR o escribe la ubicación (ej. A-08-1).');
+      setErrorMsg('Escanea un QR o escribe la ubicación (ej. B-08-1).');
       setShaking(true);
       return;
     }
     const ok = handlePayload(scanInput);
     if (!ok) {
-      setErrorMsg('Código no reconocido. Usa un QR de marbete, ID o ubicación A-01-1 a A-54-1.');
+      setErrorMsg('Código no reconocido. Usa un QR de marbete, ID o ubicación A-01-1 a L-54-1.');
       setShaking(true);
     }
   };
@@ -278,10 +278,10 @@ export function QrScannerSheet({ open, onClose, onDetected }: QrScannerSheetProp
                 </div>
                 <div>
                   <h2 id="qr-scanner-title" className="text-lg font-bold text-slate-900">
-                    Abrir marbete por QR
+                    Escanear o buscar QR
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Mantiene tu sesión activa sin volver a iniciar sesión
+                    Escanea el código o escribe la ubicación
                   </p>
                 </div>
               </div>
@@ -323,7 +323,7 @@ export function QrScannerSheet({ open, onClose, onDetected }: QrScannerSheetProp
                   )}
                   <span className="relative z-10 flex items-center gap-2">
                     <Keyboard className="w-4 h-4" />
-                    <span>Código / Escáner</span>
+                    <span>Lector / Texto</span>
                   </span>
                 </button>
                 <button
@@ -363,14 +363,9 @@ export function QrScannerSheet({ open, onClose, onDetected }: QrScannerSheetProp
 
               {mode === 'wedge' ? (
                 <form onSubmit={handleSubmitWedge} className="space-y-4">
-                  <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-600 leading-relaxed">
-                    Escanea el QR con tu lector o escribe directamente la ubicación de Rack A (ejemplo:{' '}
-                    <span className="font-mono font-semibold text-slate-900">A-08-1</span>).
-                  </div>
-
                   <div className="space-y-1.5">
                     <label htmlFor="scan-qr-input" className="text-xs font-semibold text-slate-700 block">
-                      Código QR o ubicación Rack A
+                      Ubicación o código QR
                     </label>
                     <div className="relative">
                       <QrCode className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -385,7 +380,7 @@ export function QrScannerSheet({ open, onClose, onDetected }: QrScannerSheetProp
                           setScanInput(e.target.value);
                           if (errorMsg) setErrorMsg(null);
                         }}
-                        placeholder="Ej. A-08-1 o URL del marbete QR"
+                        placeholder="Ej. B-08-1"
                         className="w-full min-h-[50px] pl-10 pr-4 rounded-xl border border-slate-300 bg-white font-mono text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
                       />
                     </div>
@@ -422,7 +417,7 @@ export function QrScannerSheet({ open, onClose, onDetected }: QrScannerSheetProp
 
                     {cameraStarting && !cameraError && (
                       <div className="absolute inset-0 bg-slate-950/75 text-white text-sm font-medium flex items-center justify-center">
-                        Iniciando cámara...
+                        Abriendo cámara...
                       </div>
                     )}
 
@@ -438,7 +433,7 @@ export function QrScannerSheet({ open, onClose, onDetected }: QrScannerSheetProp
                           }}
                           className="min-h-[44px] px-4 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold cursor-pointer"
                         >
-                          Ingresar código / lector
+                          Escribir ubicación
                         </button>
                       </div>
                     )}
@@ -446,7 +441,7 @@ export function QrScannerSheet({ open, onClose, onDetected }: QrScannerSheetProp
 
                   {!cameraError && (
                     <p className="text-xs text-slate-500 text-center">
-                      Apunta la cámara al código QR de la etiqueta física de Rack A.
+                      Apunta al código QR del marbete.
                     </p>
                   )}
                 </div>

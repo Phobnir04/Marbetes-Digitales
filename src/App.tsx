@@ -13,45 +13,114 @@ import {
 } from 'lucide-react';
 import { subscribeSessionEvents } from './lib/sessionStore';
 import { warehouseRepository } from './repositories/supabaseWarehouseAdapter';
-import type {
-  ActiveTab,
-  CreateLocatorInput,
-  CreateUserInput,
-  Locator,
-  LoginInput,
-  SnackbarMessage,
-  UpdateLocatorInput,
-  UpdateUserInput,
-  UserProfile,
+import {
+  RACK_LETTERS,
+  type ActiveTab,
+  type AssignResponsibleRangeInput,
+  type AssignResponsibleRangeResult,
+  type AssignSkuRangeInput,
+  type AssignSkuRangeResult,
+  type CreateLocatorInput,
+  type CreateLocatorRangeInput,
+  type CreateLocatorRangeResult,
+  type CreateUserInput,
+  type DeleteLocatorRangeInput,
+  type DeleteLocatorRangeResult,
+  type Locator,
+  type LoginInput,
+  type QrFabPosition,
+  type RackLetter,
+  type SnackbarMessage,
+  type UpdateLocatorInput,
+  type UpdateUserInput,
+  type UserProfile,
+  type WarehouseActivityEvent,
+  type WarehouseSummaryData,
 } from './types/warehouse';
 import { exportRackInventoryCsv } from './utils/csvExport';
+import { isUserResponsibleForLocator } from './utils/responsibility';
 import { getRoleLabel, getRolePermissions } from './utils/roles';
 import {
   buildLocatorAppHref,
   extractLocatorIdFromLocation,
   getAppBasePath,
 } from './utils/qrUrl';
-import { compareUbicaciones } from './utils/validation';
+import {
+  buildUbicacionRange,
+  compareLocators,
+  extractRackLetter,
+  isLocatorEmpty,
+} from './utils/validation';
+import { useApkMode } from './hooks/useApkMode';
+import {
+  ActivityNotificationHost,
+  type ActivityToastItem,
+} from './components/ActivityNotificationHost';
 import { AuthScreen } from './components/AuthScreen';
 import { BatchQrPrintSheet } from './components/BatchQrPrintSheet';
 import { BentoSummary, type RackStockFilterPreset } from './components/BentoSummary';
 import { CsvImportModal } from './components/CsvImportModal';
 import { DeleteLocatorModal } from './components/DeleteLocatorModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { FloatingQrFab } from './components/FloatingQrFab';
 import { HistoryAuditView } from './components/HistoryAuditView';
-import { LocatorDetailSheet } from './components/LocatorDetailSheet';
 import { LocatorFormSheet } from './components/LocatorFormSheet';
 import {
   LocatorSwitchModal,
   type LocatorSwitchDialogState,
 } from './components/LocatorSwitchModal';
 import { MarbeteDigitalView } from './components/MarbeteDigitalView';
+import { PickerScanHome } from './components/PickerScanHome';
 import { QrPreviewSheet } from './components/QrPreviewSheet';
 import { QrScannerSheet } from './components/QrScannerSheet';
 import { RackListView } from './components/RackListView';
+import { RangeLocatorModal, type RangeModalMode } from './components/RangeLocatorModal';
 import { SnackbarHost } from './components/SnackbarHost';
 import { TeamAndProfileView } from './components/TeamAndProfileView';
 import { Popover } from './components/ui/Primitives';
+
+const DEFAULT_QR_FAB_POSITION: QrFabPosition = { x: 1, y: 0.72 };
+
+function getFabStorageKey(uid: string): string {
+  return `marbete_qr_fab_pos_${uid}`;
+}
+
+function readLocalFabPosition(uid: string): QrFabPosition | null {
+  try {
+    const raw = window.localStorage.getItem(getFabStorageKey(uid));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { x?: unknown; y?: unknown } | null;
+    const x = Number(parsed?.x);
+    const y = Number(parsed?.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    return {
+      x: Math.max(0, Math.min(1, x)),
+      y: Math.max(0, Math.min(1, y)),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalFabPosition(uid: string, pos: QrFabPosition): void {
+  try {
+    window.localStorage.setItem(getFabStorageKey(uid), JSON.stringify(pos));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function mergeRackLocators(
+  prev: Locator[],
+  rack: RackLetter | 'TODOS',
+  incoming: Locator[]
+): Locator[] {
+  if (rack === 'TODOS') {
+    return [...incoming].sort(compareLocators);
+  }
+  const kept = prev.filter((item) => extractRackLetter(item.ubicacion) !== rack);
+  return [...kept, ...incoming].sort(compareLocators);
+}
 
 function WarehouseWorkspace() {
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
@@ -62,23 +131,37 @@ function WarehouseWorkspace() {
 
   const [locators, setLocators] = useState<Locator[]>([]);
   const [locatorsLoading, setLocatorsLoading] = useState(false);
+  const [loadedRacks, setLoadedRacks] = useState<Set<RackLetter>>(() => new Set());
+  const [allRacksLoaded, setAllRacksLoaded] = useState(false);
+
+  const [summaryData, setSummaryData] = useState<WarehouseSummaryData | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(false);
+
+  const isApkMode = useApkMode();
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('resumen');
+  const [selectedRack, setSelectedRack] = useState<RackLetter | 'TODOS'>('A');
   const [rackPresetFilter, setRackPresetFilter] = useState<RackStockFilterPreset>('todos');
+  const [qrFabPosition, setQrFabPosition] = useState<QrFabPosition>(DEFAULT_QR_FAB_POSITION);
   const [activeMarbeteId, setActiveMarbeteId] = useState<string | null>(() =>
     extractLocatorIdFromLocation()
   );
   const [showLoginForMarbete, setShowLoginForMarbete] = useState(false);
   const [marbeteRefreshTick, setMarbeteRefreshTick] = useState(0);
   const [formOpen, setFormOpen] = useState(false);
+  const [rangeModalOpen, setRangeModalOpen] = useState(false);
+  const [rangeDefaultRack, setRangeDefaultRack] = useState<RackLetter>('A');
+  const [rangeDefaultMode, setRangeDefaultMode] = useState<RangeModalMode>('create');
   const [csvImportOpen, setCsvImportOpen] = useState(false);
   const [editingLocator, setEditingLocator] = useState<Locator | null>(null);
   const [templateLocator, setTemplateLocator] = useState<Locator | null>(null);
-  const [detailLocator, setDetailLocator] = useState<Locator | null>(null);
+  const [presetFormUbicacion, setPresetFormUbicacion] = useState<string | null>(null);
   const [qrLocator, setQrLocator] = useState<Locator | null>(null);
   const [batchQrLocators, setBatchQrLocators] = useState<Locator[] | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [snackbars, setSnackbars] = useState<SnackbarMessage[]>([]);
+  const [hasResponsibilities, setHasResponsibilities] = useState(false);
+  const [activityToasts, setActivityToasts] = useState<ActivityToastItem[]>([]);
   const [marbeteDirtyState, setMarbeteDirtyState] = useState({
     hasUnsavedDiscount: false,
     hasUnsavedAdjustment: false,
@@ -89,12 +172,22 @@ function WarehouseWorkspace() {
   const [deletingLocator, setDeletingLocator] = useState(false);
   const [deleteLocatorError, setDeleteLocatorError] = useState<string | null>(null);
 
+  const userProfileRef = useRef<UserProfile | null>(userProfile);
+  userProfileRef.current = userProfile;
   const activeMarbeteIdRef = useRef<string | null>(activeMarbeteId);
   activeMarbeteIdRef.current = activeMarbeteId;
   const marbeteDirtyRef = useRef(marbeteDirtyState);
   marbeteDirtyRef.current = marbeteDirtyState;
   const locatorsRef = useRef<Locator[]>(locators);
   locatorsRef.current = locators;
+  const loadedRacksRef = useRef<Set<RackLetter>>(loadedRacks);
+  loadedRacksRef.current = loadedRacks;
+  const allRacksLoadedRef = useRef<boolean>(allRacksLoaded);
+  allRacksLoadedRef.current = allRacksLoaded;
+  const summaryStaleRef = useRef<boolean>(false);
+  const missedRackDeltaWhileHiddenRef = useRef<boolean>(false);
+  const summaryTimerRef = useRef<number | null>(null);
+  const inFlightRackRef = useRef<Map<string, Promise<void>>>(new Map());
 
   const pushSnackbar = useCallback((type: SnackbarMessage['type'], text: string) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -108,7 +201,116 @@ function WarehouseWorkspace() {
     setSnackbars((prev) => prev.filter((m) => m.id !== id));
   }, []);
 
-  // Soporte del botón físico "Atrás" de Android y navegación del navegador, protegiendo descuentos sin guardar
+  const pushActivityToast = useCallback(
+    (event: WarehouseActivityEvent, isPersonalAssignment: boolean) => {
+      const toastId = `act-${event.id}-${Math.random().toString(36).slice(2, 6)}`;
+      setActivityToasts((prev) => [
+        ...prev.slice(-1),
+        { toastId, event, isPersonalAssignment },
+      ]);
+      window.setTimeout(() => {
+        setActivityToasts((prev) => prev.filter((item) => item.toastId !== toastId));
+      }, 4800);
+    },
+    []
+  );
+
+  const dismissActivityToast = useCallback((toastId: string) => {
+    setActivityToasts((prev) => prev.filter((item) => item.toastId !== toastId));
+  }, []);
+
+  const formatErrorMessage = useCallback((err: unknown, fallback: string): string => {
+    let message = err instanceof Error ? err.message : fallback;
+    try {
+      const parsed = JSON.parse(message) as { error?: string };
+      if (parsed && typeof parsed.error === 'string') {
+        message = parsed.error.toLowerCase().includes('permission')
+          ? 'No tienes permisos para ver esta información.'
+          : parsed.error;
+      }
+    } catch {
+      // plain error text
+    }
+    return message;
+  }, []);
+
+  const fetchSummaryData = useCallback(
+    async (responsibleOnly: boolean, silent = false) => {
+      const currentUser = userProfileRef.current;
+      if (!currentUser || !getRolePermissions(currentUser.role).canViewAllRacks) return;
+      if (!silent) setSummaryLoading(true);
+      try {
+        const nextSummary = await warehouseRepository.fetchSummary(responsibleOnly);
+        setSummaryData(nextSummary);
+        summaryStaleRef.current = false;
+      } catch (err) {
+        if (!silent) {
+          pushSnackbar('error', formatErrorMessage(err, 'Error al cargar resumen.'));
+        }
+      } finally {
+        if (!silent) setSummaryLoading(false);
+      }
+    },
+    [pushSnackbar, formatErrorMessage]
+  );
+
+  const ensureRackLoaded = useCallback(
+    async (rack: RackLetter | 'TODOS', force = false, silent = false) => {
+      const currentUser = userProfileRef.current;
+      if (!currentUser) return;
+      const perms = getRolePermissions(currentUser.role);
+      if (!perms.canViewRack) return;
+
+      if (!force) {
+        if (rack === 'TODOS' && allRacksLoadedRef.current) return;
+        if (
+          rack !== 'TODOS' &&
+          (allRacksLoadedRef.current || loadedRacksRef.current.has(rack))
+        ) {
+          return;
+        }
+      }
+
+      const key = `${rack}:${force ? 'force' : 'cache'}`;
+      const existingPromise = inFlightRackRef.current.get(key);
+      if (existingPromise) {
+        await existingPromise;
+        return;
+      }
+
+      const task = (async () => {
+        if (!silent) setLocatorsLoading(true);
+        try {
+          const items = await warehouseRepository.fetchLocatorsByRack(rack);
+          setLocators((prev) => mergeRackLocators(prev, rack, items));
+          if (rack === 'TODOS') {
+            const fullSet = new Set<RackLetter>(RACK_LETTERS);
+            loadedRacksRef.current = fullSet;
+            setLoadedRacks(fullSet);
+            allRacksLoadedRef.current = true;
+            setAllRacksLoaded(true);
+          } else {
+            const nextSet = new Set(loadedRacksRef.current);
+            nextSet.add(rack);
+            loadedRacksRef.current = nextSet;
+            setLoadedRacks(nextSet);
+          }
+        } catch (err) {
+          if (!silent) {
+            pushSnackbar('error', formatErrorMessage(err, 'Error al cargar rack.'));
+          }
+        } finally {
+          if (!silent) setLocatorsLoading(false);
+          inFlightRackRef.current.delete(key);
+        }
+      })();
+
+      inFlightRackRef.current.set(key, task);
+      await task;
+    },
+    [pushSnackbar, formatErrorMessage]
+  );
+
   useEffect(() => {
     const handlePopState = () => {
       const nextId = extractLocatorIdFromLocation();
@@ -123,7 +325,12 @@ function WarehouseWorkspace() {
         const targetLoc = nextId
           ? locatorsRef.current.find((l) => l.id === nextId || l.ubicacion === nextId)
           : null;
-        const targetLabel = nextId ? (targetLoc?.ubicacion ?? nextId) : 'Rack A';
+        const currentUser = userProfileRef.current;
+        const backFallback =
+          currentUser && !getRolePermissions(currentUser.role).canViewRack
+            ? 'Escáner'
+            : 'Racks';
+        const targetLabel = nextId ? (targetLoc?.ubicacion ?? nextId) : backFallback;
 
         window.history.pushState({}, '', buildLocatorAppHref(prevId));
         if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
@@ -148,33 +355,40 @@ function WarehouseWorkspace() {
 
   const loadWorkspaceData = useCallback(
     async (user: UserProfile) => {
-      setLocatorsLoading(true);
+      const userPerms = getRolePermissions(user.role);
+      const emptySet = new Set<RackLetter>();
+      setLocators([]);
+      loadedRacksRef.current = emptySet;
+      setLoadedRacks(emptySet);
+      allRacksLoadedRef.current = false;
+      setAllRacksLoaded(false);
+      setSummaryData(null);
+      summaryStaleRef.current = false;
+      missedRackDeltaWhileHiddenRef.current = false;
+
+      if (!userPerms.canViewAllRacks) {
+        setTeamUsers([]);
+        setActiveTab('escanear');
+        return;
+      }
+
+      setSelectedRack('A');
+      setActiveTab('resumen');
+      setSummaryLoading(true);
       try {
-        const userPerms = getRolePermissions(user.role);
-        const [items, users] = await Promise.all([
-          warehouseRepository.fetchRackALocators(),
+        const [summary, users] = await Promise.all([
+          warehouseRepository.fetchSummary(isApkMode),
           userPerms.canManageUsers ? warehouseRepository.fetchTeamUsers() : Promise.resolve([]),
         ]);
-        setLocators(items);
+        setSummaryData(summary);
         setTeamUsers(users);
       } catch (err) {
-        let message = err instanceof Error ? err.message : 'Error al sincronizar datos del almacén.';
-        try {
-          const parsed = JSON.parse(message) as { error?: string };
-          if (parsed && typeof parsed.error === 'string') {
-            message = parsed.error.toLowerCase().includes('permission')
-              ? 'No cuentas con permisos suficientes para sincronizar esta vista.'
-              : parsed.error;
-          }
-        } catch {
-          // plain error text
-        }
-        pushSnackbar('error', message);
+        pushSnackbar('error', formatErrorMessage(err, 'Error al sincronizar datos.'));
       } finally {
-        setLocatorsLoading(false);
+        setSummaryLoading(false);
       }
     },
-    [pushSnackbar]
+    [isApkMode, pushSnackbar, formatErrorMessage]
   );
 
   useEffect(() => {
@@ -184,6 +398,7 @@ function WarehouseWorkspace() {
       .then(async (status) => {
         if (!active) return;
         setUserProfile(status.user);
+        userProfileRef.current = status.user;
         if (status.user) {
           await loadWorkspaceData(status.user);
         }
@@ -191,6 +406,7 @@ function WarehouseWorkspace() {
       .catch((err) => {
         if (active) {
           setUserProfile(null);
+          userProfileRef.current = null;
           if (err instanceof Error && err.message) {
             setAuthError(err.message);
           }
@@ -204,7 +420,9 @@ function WarehouseWorkspace() {
       if (!active) return;
       if (!token) {
         setUserProfile(null);
+        userProfileRef.current = null;
         setLocators([]);
+        setSummaryData(null);
         setTeamUsers([]);
         return;
       }
@@ -213,6 +431,7 @@ function WarehouseWorkspace() {
         .then(async (status) => {
           if (!active) return;
           setUserProfile(status.user);
+          userProfileRef.current = status.user;
           if (status.user) {
             await loadWorkspaceData(status.user);
           }
@@ -226,43 +445,16 @@ function WarehouseWorkspace() {
     };
   }, [loadWorkspaceData]);
 
-  useEffect(() => {
-    if (!userProfile) return;
-    const unsubscribe = warehouseRepository.subscribeRackALocators(
-      (items) => {
-        setLocators(items);
-        setLocatorsLoading(false);
-      },
-      (err) => {
-        let message = err.message || 'Error al sincronizar Rack A en tiempo real.';
-        try {
-          const parsed = JSON.parse(message) as { error?: string };
-          if (parsed && typeof parsed.error === 'string') {
-            message = parsed.error.toLowerCase().includes('permission')
-              ? 'No cuentas con permisos suficientes para sincronizar Rack A.'
-              : parsed.error;
-          }
-        } catch {
-          // plain error text
-        }
-        pushSnackbar('error', message);
-      }
-    );
-    return () => {
-      unsubscribe();
-    };
-  }, [userProfile, pushSnackbar]);
-
   const handleLogin = async (input: LoginInput) => {
     setAuthError(null);
     try {
       const user = await warehouseRepository.login(input);
       setUserProfile(user);
+      userProfileRef.current = user;
       setShowLoginForMarbete(false);
-      setActiveTab('resumen');
       await loadWorkspaceData(user);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'No fue posible iniciar sesión.';
+      const message = err instanceof Error ? err.message : 'No se pudo iniciar sesión.';
       setAuthError(message);
       throw err;
     }
@@ -271,8 +463,17 @@ function WarehouseWorkspace() {
   const handleSignOut = async () => {
     await warehouseRepository.logout();
     setUserProfile(null);
+    userProfileRef.current = null;
     setLocators([]);
+    setSummaryData(null);
     setTeamUsers([]);
+    const emptySet = new Set<RackLetter>();
+    loadedRacksRef.current = emptySet;
+    setLoadedRacks(emptySet);
+    allRacksLoadedRef.current = false;
+    setAllRacksLoaded(false);
+    summaryStaleRef.current = false;
+    missedRackDeltaWhileHiddenRef.current = false;
     setActiveMarbeteId(null);
     setShowLoginForMarbete(false);
     if (window.location.search || window.location.pathname !== getAppBasePath()) {
@@ -286,11 +487,245 @@ function WarehouseWorkspace() {
     [userProfile]
   );
 
-  useEffect(() => {
-    if (permissions && !permissions.canViewHistory && activeTab === 'historial') {
-      setActiveTab('resumen');
+  const canShowSummary = Boolean(
+    permissions?.canViewAllRacks &&
+      (!isApkMode || (summaryData ? summaryData.uniqueLocations > 0 : false))
+  );
+
+  const visibleTab: ActiveTab = useMemo(() => {
+    if (!permissions) return activeTab;
+    if (!permissions.canViewRack) {
+      return activeTab === 'equipo' ? 'equipo' : 'escanear';
     }
-  }, [permissions, activeTab]);
+    if (activeTab === 'escanear') {
+      return canShowSummary ? 'resumen' : 'rack';
+    }
+    if (activeTab === 'resumen' && !canShowSummary) {
+      return 'rack';
+    }
+    if (activeTab === 'historial' && !permissions.canViewHistory) {
+      return canShowSummary ? 'resumen' : 'rack';
+    }
+    return activeTab;
+  }, [permissions, activeTab, canShowSummary]);
+
+  // Opción 2: carga bajo demanda del rack seleccionado al entrar en Racks o cambiar de rack
+  useEffect(() => {
+    if (!userProfile || !permissions?.canViewRack || activeMarbeteId) return;
+    if (visibleTab === 'rack') {
+      const shouldForce = missedRackDeltaWhileHiddenRef.current;
+      missedRackDeltaWhileHiddenRef.current = false;
+      void ensureRackLoaded(selectedRack, shouldForce, shouldForce);
+    }
+  }, [userProfile, permissions, activeMarbeteId, visibleTab, selectedRack, ensureRackLoaded]);
+
+  // Opción 1: deltas Realtime en memoria + pausa automática fuera de Resumen/Racks o dentro de un Marbete
+  useEffect(() => {
+    if (!userProfile || !permissions?.canViewAllRacks || activeMarbeteId) return;
+    if (visibleTab !== 'resumen' && visibleTab !== 'rack') return;
+
+    const unsubscribe = warehouseRepository.subscribeLocatorChanges((delta) => {
+      if (delta.eventType === 'DELETE' && delta.deletedId) {
+        setLocators((prev) => prev.filter((item) => item.id !== delta.deletedId));
+      } else if (delta.locator) {
+        const nextLoc = delta.locator;
+        setLocators((prev) => {
+          const exists = prev.some((l) => l.id === nextLoc.id);
+          const rackLoaded =
+            allRacksLoadedRef.current || loadedRacksRef.current.has(nextLoc.rack);
+          if (!exists && !rackLoaded) return prev;
+          const next = exists
+            ? prev.map((l) => (l.id === nextLoc.id ? nextLoc : l))
+            : [...prev, nextLoc];
+          return next.sort(compareLocators);
+        });
+      }
+
+      summaryStaleRef.current = true;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        missedRackDeltaWhileHiddenRef.current = true;
+        return;
+      }
+
+      if (visibleTab === 'resumen') {
+        if (summaryTimerRef.current !== null) {
+          window.clearTimeout(summaryTimerRef.current);
+        }
+        summaryTimerRef.current = window.setTimeout(() => {
+          summaryTimerRef.current = null;
+          void fetchSummaryData(isApkMode, true);
+        }, 1200);
+      }
+    });
+
+    return () => {
+      unsubscribe();
+      if (summaryTimerRef.current !== null) {
+        window.clearTimeout(summaryTimerRef.current);
+        summaryTimerRef.current = null;
+      }
+    };
+  }, [userProfile, permissions, activeMarbeteId, visibleTab, isApkMode, fetchSummaryData]);
+
+  // Verificar una sola vez si un Picker tiene ubicaciones asignadas como responsable fijo
+  useEffect(() => {
+    if (!userProfile || !permissions) {
+      setHasResponsibilities(false);
+      setActivityToasts([]);
+      return;
+    }
+    if (permissions.canViewAllRacks) {
+      setHasResponsibilities(true);
+      return;
+    }
+
+    let active = true;
+    warehouseRepository
+      .checkHasResponsibilities()
+      .then((hasAny) => {
+        if (active) setHasResponsibilities(hasAny);
+      })
+      .catch(() => {
+        if (active) setHasResponsibilities(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [userProfile, permissions]);
+
+  // Paso 3: Canal único Realtime de eventos de actividad (0 consultas extra por evento)
+  useEffect(() => {
+    if (!userProfile || !permissions) return;
+    const canListen = permissions.canViewAllRacks || hasResponsibilities;
+    if (!canListen) return;
+
+    const unsubscribe = warehouseRepository.subscribeActivityEvents((ev) => {
+      const currentUser = userProfileRef.current;
+      if (!currentUser) return;
+      if (ev.actorUid && ev.actorUid === currentUser.uid) return;
+
+      summaryStaleRef.current = true;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        missedRackDeltaWhileHiddenRef.current = true;
+        return;
+      }
+
+      const isPersonal = isUserResponsibleForLocator(currentUser, {
+        responsableFijo: ev.responsableFijo,
+      });
+
+      if (!permissions.canViewAllRacks && !isPersonal) {
+        return;
+      }
+
+      pushActivityToast(ev, isPersonal);
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, [userProfile, permissions, hasResponsibilities, pushActivityToast]);
+
+  // Refrescar resumen ligero (~1.5 KB) al volver a la pestaña Resumen si hubo cambios mientras estaba pausado
+  useEffect(() => {
+    if (
+      userProfile &&
+      permissions?.canViewAllRacks &&
+      !activeMarbeteId &&
+      visibleTab === 'resumen' &&
+      summaryStaleRef.current
+    ) {
+      void fetchSummaryData(isApkMode, true);
+    }
+  }, [userProfile, permissions, activeMarbeteId, visibleTab, isApkMode, fetchSummaryData]);
+
+  // Paso 4: Re-sincronizar Resumen o Rack activo al volver a primer plano si hubo cambios con la pantalla oculta
+  useEffect(() => {
+    if (!userProfile || !permissions || activeMarbeteId) return;
+
+    const handleVisibilityResync = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (
+        visibleTab === 'resumen' &&
+        permissions.canViewAllRacks &&
+        summaryStaleRef.current
+      ) {
+        void fetchSummaryData(isApkMode, true);
+      }
+      if (
+        visibleTab === 'rack' &&
+        permissions.canViewRack &&
+        missedRackDeltaWhileHiddenRef.current
+      ) {
+        missedRackDeltaWhileHiddenRef.current = false;
+        void ensureRackLoaded(selectedRack, true, true);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityResync);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityResync);
+    };
+  }, [
+    userProfile,
+    permissions,
+    activeMarbeteId,
+    visibleTab,
+    selectedRack,
+    isApkMode,
+    fetchSummaryData,
+    ensureRackLoaded,
+  ]);
+
+  useEffect(() => {
+    if (!userProfile || !isApkMode) return;
+    const localPos = readLocalFabPosition(userProfile.uid);
+    setQrFabPosition(localPos ?? DEFAULT_QR_FAB_POSITION);
+
+    let active = true;
+    warehouseRepository
+      .getQrFabPosition()
+      .then((remotePos) => {
+        if (!active || !remotePos) return;
+        setQrFabPosition(remotePos);
+        writeLocalFabPosition(userProfile.uid, remotePos);
+      })
+      .catch(() => undefined);
+
+    return () => {
+      active = false;
+    };
+  }, [userProfile, isApkMode]);
+
+  const handleQrFabPositionChange = useCallback(
+    (nextPos: QrFabPosition) => {
+      setQrFabPosition(nextPos);
+      if (!userProfile) return;
+      writeLocalFabPosition(userProfile.uid, nextPos);
+      void warehouseRepository.saveQrFabPosition(nextPos).catch(() => undefined);
+    },
+    [userProfile]
+  );
+
+  useEffect(() => {
+    if (isApkMode && permissions?.canViewAllRacks && !summaryLoading && !canShowSummary && activeTab === 'resumen') {
+      setActiveTab('rack');
+    }
+  }, [isApkMode, permissions, summaryLoading, canShowSummary, activeTab]);
+
+  const rackCountsOverride = useMemo(() => {
+    if (!summaryData) return undefined;
+    const counts: Partial<Record<RackLetter, number>> = {};
+    for (const bucket of summaryData.byRack) {
+      counts[bucket.rack] = bucket.skus + bucket.empty;
+    }
+    return counts;
+  }, [summaryData]);
+
+  const totalAllCountOverride = summaryData
+    ? summaryData.skuCount + summaryData.emptyCount
+    : undefined;
 
   const teamNames = useMemo(
     () => teamUsers.map((u) => u.displayName).filter(Boolean),
@@ -300,28 +735,185 @@ function WarehouseWorkspace() {
   const handleOpenEdit = (locator: Locator) => {
     if (!permissions?.canEditLocators) return;
     setTemplateLocator(null);
+    setPresetFormUbicacion(null);
     setEditingLocator(locator);
     setFormOpen(true);
   };
 
   const handleDuplicateLocator = (locator: Locator) => {
-    if (!permissions?.canEditLocators) return;
+    if (!permissions?.canCreateLocators) return;
     setEditingLocator(null);
+    setPresetFormUbicacion(null);
     setTemplateLocator(locator);
-    setDetailLocator(null);
     setFormOpen(true);
   };
 
+  const handleOpenAddSkuAtLocation = (ubicacion: string) => {
+    if (!permissions?.canCreateLocators) return;
+    setEditingLocator(null);
+    setTemplateLocator(null);
+    setPresetFormUbicacion(ubicacion);
+    setFormOpen(true);
+  };
+
+  const handleOpenRangeModal = useCallback(
+    (rack: RackLetter, mode: RangeModalMode = 'create') => {
+      if (!permissions?.canCreateLocators) return;
+      setRangeDefaultRack(rack);
+      setRangeDefaultMode(mode);
+      setRangeModalOpen(true);
+      void ensureRackLoaded(rack);
+    },
+    [permissions?.canCreateLocators, ensureRackLoaded]
+  );
+
+  const handleOpenCsvImport = useCallback(() => {
+    if (!permissions?.canCreateLocators) return;
+    setCsvImportOpen(true);
+    void ensureRackLoaded('TODOS');
+  }, [permissions?.canCreateLocators, ensureRackLoaded]);
+
   const handleCreateLocator = async (input: CreateLocatorInput) => {
     const created = await warehouseRepository.createLocator(input);
-    setLocators((prev) =>
-      [...prev, created].sort((a, b) => compareUbicaciones(a.ubicacion, b.ubicacion))
+    const createdRack = extractRackLetter(created.ubicacion);
+    setLocators((prev) => {
+      const withoutEmptyAtSpot = prev.filter(
+        (item) =>
+          item.id !== created.id &&
+          !(item.ubicacion === created.ubicacion && isLocatorEmpty(item))
+      );
+      return [...withoutEmptyAtSpot, created].sort(compareLocators);
+    });
+    summaryStaleRef.current = true;
+    setSelectedRack((prev) => (prev === 'TODOS' ? 'TODOS' : createdRack));
+    setActiveTab('rack');
+    setMarbeteRefreshTick((t) => t + 1);
+    pushSnackbar(
+      'success',
+      `SKU ${created.sku} agregado en ${created.ubicacion} (${created.saldoActual} pzs).`
     );
+  };
+
+  const handleCreateLocatorRange = async (
+    input: CreateLocatorRangeInput
+  ): Promise<CreateLocatorRangeResult> => {
+    const result = await warehouseRepository.createLocatorRange(input);
+    if (result.created.length > 0) {
+      setLocators((prev) => {
+        const existingIds = new Set(prev.map((l) => l.id));
+        const additions = result.created.filter((l) => !existingIds.has(l.id));
+        return [...prev, ...additions].sort(compareLocators);
+      });
+    }
+    summaryStaleRef.current = true;
+    setSelectedRack(input.rack);
+    setRackPresetFilter('todos');
+    setActiveTab('rack');
+    const skippedCount = result.skippedUbicaciones.length;
+    const createdCount = result.created.length;
+    pushSnackbar(
+      'success',
+      skippedCount > 0
+        ? `${createdCount} ${createdCount === 1 ? 'localizador creado' : 'localizadores creados'} en Rack ${input.rack} (${skippedCount} omitidos por existir).`
+        : `${createdCount} ${createdCount === 1 ? 'localizador creado' : 'localizadores creados'} en Rack ${input.rack}.`
+    );
+    return result;
+  };
+
+  const handleAssignResponsibleRange = async (
+    input: AssignResponsibleRangeInput
+  ): Promise<AssignResponsibleRangeResult> => {
+    const result = await warehouseRepository.assignResponsibleRange(input);
+    const updatedMap = new Map(result.updated.map((item) => [item.id, item]));
+    if (result.updated.length > 0 || result.created.length > 0) {
+      setLocators((prev) => {
+        const merged = prev.map((item) => updatedMap.get(item.id) ?? item);
+        const existingIds = new Set(merged.map((l) => l.id));
+        const additions = result.created.filter((l) => !existingIds.has(l.id));
+        return [...merged, ...additions].sort(compareLocators);
+      });
+    } else if (result.updatedCount + result.createdCount > 0) {
+      await ensureRackLoaded(input.rack, true);
+    }
+
+    summaryStaleRef.current = true;
+    setSelectedRack(input.rack);
+    setRackPresetFilter('todos');
+    setActiveTab('rack');
+    const parts: string[] = [];
+    if (result.updatedCount > 0) parts.push(`${result.updatedCount} actualizados`);
+    if (result.createdCount > 0) parts.push(`${result.createdCount} creados`);
+    pushSnackbar(
+      'success',
+      parts.length > 0
+        ? `Responsable "${input.responsableFijo}" asignado en Rack ${input.rack} (${parts.join(' · ')}).`
+        : `Responsable actualizado en Rack ${input.rack}.`
+    );
+    return result;
+  };
+
+  const handleAssignSkuRange = async (
+    input: AssignSkuRangeInput
+  ): Promise<AssignSkuRangeResult> => {
+    const result = await warehouseRepository.assignSkuRange(input);
+    const updatedMap = new Map(result.updated.map((item) => [item.id, item]));
+    if (result.updated.length > 0 || result.created.length > 0) {
+      setLocators((prev) => {
+        const merged = prev.map((item) => updatedMap.get(item.id) ?? item);
+        const existingIds = new Set(merged.map((l) => l.id));
+        const additions = result.created.filter((l) => !existingIds.has(l.id));
+        return [...merged, ...additions].sort(compareLocators);
+      });
+    } else if (result.updatedCount + result.createdCount > 0) {
+      await ensureRackLoaded(input.rack, true);
+    }
+
+    summaryStaleRef.current = true;
+    setSelectedRack(input.rack);
+    setRackPresetFilter('todos');
+    setActiveTab('rack');
+    const totalAffected = result.updatedCount + result.createdCount;
+    const skippedCount = result.skippedUbicaciones.length;
+    pushSnackbar(
+      'success',
+      skippedCount > 0
+        ? `SKU ${input.sku} asignado a ${totalAffected} ubicaciones en Rack ${input.rack} (${skippedCount} omitidas).`
+        : `SKU ${input.sku} asignado a ${totalAffected} ubicaciones en Rack ${input.rack}.`
+    );
+    return result;
+  };
+
+  const handleDeleteLocatorRange = async (
+    input: DeleteLocatorRangeInput
+  ): Promise<DeleteLocatorRangeResult> => {
+    const result = await warehouseRepository.deleteLocatorRange(input);
+    const deletedIdSet = new Set(result.deletedIds);
+    const deletedUbSet = new Set(
+      result.deletedUbicaciones.length > 0
+        ? result.deletedUbicaciones
+        : buildUbicacionRange(input.rack, input.startBay, input.endBay)
+    );
+
+    if (deletedIdSet.size > 0) {
+      setLocators((prev) => prev.filter((item) => !deletedIdSet.has(item.id)));
+      setEditingLocator((prev) => (prev && deletedIdSet.has(prev.id) ? null : prev));
+      setQrLocator((prev) => (prev && deletedIdSet.has(prev.id) ? null : prev));
+    } else if (result.deletedCount > 0) {
+      setLocators((prev) => prev.filter((item) => !deletedUbSet.has(item.ubicacion)));
+      setEditingLocator((prev) => (prev && deletedUbSet.has(prev.ubicacion) ? null : prev));
+      setQrLocator((prev) => (prev && deletedUbSet.has(prev.ubicacion) ? null : prev));
+    }
+
+    summaryStaleRef.current = true;
+    setSelectedRack(input.rack);
     setActiveTab('rack');
     pushSnackbar(
       'success',
-      `Localizador ${created.ubicacion} creado con saldo ${created.saldoActual}.`
+      `${result.deletedCount} ${
+        result.deletedCount === 1 ? 'localizador eliminado' : 'localizadores eliminados'
+      } en Rack ${input.rack}.`
     );
+    return result;
   };
 
   const handleBulkImportLocators = async (items: CreateLocatorInput[]): Promise<number> => {
@@ -342,12 +934,11 @@ function WarehouseWorkspace() {
     }
 
     if (createdList.length > 0) {
-      setLocators((prev) =>
-        [...prev, ...createdList].sort((a, b) => compareUbicaciones(a.ubicacion, b.ubicacion))
-      );
+      setLocators((prev) => [...prev, ...createdList].sort(compareLocators));
+      summaryStaleRef.current = true;
       pushSnackbar(
         'success',
-        `${createdList.length} localizador${createdList.length === 1 ? '' : 'es'} importado${createdList.length === 1 ? '' : 's'} en Rack A.`
+        `${createdList.length} localizador${createdList.length === 1 ? '' : 'es'} importado${createdList.length === 1 ? '' : 's'}.`
       );
     }
 
@@ -356,7 +947,7 @@ function WarehouseWorkspace() {
         'error',
         firstError
           ? `${failedCount} fila(s) no se pudieron crear: ${firstError}`
-          : `${failedCount} fila(s) no se pudieron crear por conflicto o red.`
+          : `${failedCount} fila(s) no se pudieron crear.`
       );
     }
 
@@ -366,13 +957,11 @@ function WarehouseWorkspace() {
   const handleUpdateLocator = async (input: UpdateLocatorInput) => {
     const updated = await warehouseRepository.updateLocator(input);
     setLocators((prev) =>
-      prev
-        .map((item) => (item.id === updated.id ? updated : item))
-        .sort((a, b) => compareUbicaciones(a.ubicacion, b.ubicacion))
+      prev.map((item) => (item.id === updated.id ? updated : item)).sort(compareLocators)
     );
+    summaryStaleRef.current = true;
     setMarbeteRefreshTick((t) => t + 1);
-    setActiveTab('rack');
-    pushSnackbar('success', `Localizador ${updated.ubicacion} actualizado.`);
+    pushSnackbar('success', `${updated.ubicacion} (${updated.sku}) actualizado.`);
   };
 
   const handleRequestDeleteLocator = useCallback(
@@ -390,26 +979,39 @@ function WarehouseWorkspace() {
     setDeleteLocatorError(null);
     try {
       await warehouseRepository.deleteLocator(target.id);
-      setLocators((prev) => prev.filter((item) => item.id !== target.id));
-      setDetailLocator((prev) => (prev?.id === target.id ? null : prev));
+      const remainingList = locatorsRef.current.filter((item) => item.id !== target.id);
+      const remainingSiblings = remainingList.filter((item) => item.ubicacion === target.ubicacion);
+      setLocators(remainingList);
+      summaryStaleRef.current = true;
       setEditingLocator((prev) => (prev?.id === target.id ? null : prev));
       setQrLocator((prev) => (prev?.id === target.id ? null : prev));
+
       if (activeMarbeteId === target.id || activeMarbeteId === target.ubicacion) {
-        setActiveMarbeteId(null);
-        setShowLoginForMarbete(false);
-        setMarbeteDirtyState({ hasUnsavedDiscount: false, hasUnsavedAdjustment: false });
-        setActiveTab('rack');
-        if (window.location.search || window.location.pathname !== getAppBasePath()) {
-          window.history.replaceState({}, '', getAppBasePath());
+        if (remainingSiblings.length > 0) {
+          const nextSibling = remainingSiblings[0];
+          setActiveMarbeteId(nextSibling.id);
+          setMarbeteDirtyState({ hasUnsavedDiscount: false, hasUnsavedAdjustment: false });
+          window.history.replaceState({}, '', buildLocatorAppHref(nextSibling.id));
+          setMarbeteRefreshTick((t) => t + 1);
+        } else {
+          setActiveMarbeteId(null);
+          setShowLoginForMarbete(false);
+          setMarbeteDirtyState({ hasUnsavedDiscount: false, hasUnsavedAdjustment: false });
+          setActiveTab(permissions.canViewRack ? 'rack' : 'escanear');
+          if (window.location.search || window.location.pathname !== getAppBasePath()) {
+            window.history.replaceState({}, '', getAppBasePath());
+          }
         }
       }
       setLocatorPendingDelete(null);
       pushSnackbar(
         'success',
-        `Localizador ${target.ubicacion} eliminado. La ubicación quedó libre en Rack A.`
+        remainingSiblings.length > 0
+          ? `${target.sku} eliminado de ${target.ubicacion}.`
+          : `${target.ubicacion} borrado. Ubicación libre.`
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'No se pudo borrar el localizador.';
+      const msg = err instanceof Error ? err.message : 'No se pudo borrar.';
       setDeleteLocatorError(msg);
       pushSnackbar('error', msg);
     } finally {
@@ -418,9 +1020,18 @@ function WarehouseWorkspace() {
   };
 
   const handleRefreshRack = async () => {
-    const fresh = await warehouseRepository.fetchRackALocators();
-    setLocators(fresh);
-    pushSnackbar('info', `Rack A sincronizado (${fresh.length} localizadores).`);
+    await ensureRackLoaded(selectedRack, true);
+    const scoped =
+      selectedRack === 'TODOS'
+        ? locatorsRef.current
+        : locatorsRef.current.filter((l) => extractRackLetter(l.ubicacion) === selectedRack);
+    const uniqueLocs = new Set(scoped.map((l) => l.ubicacion)).size;
+    pushSnackbar(
+      'info',
+      selectedRack === 'TODOS'
+        ? `Racks A–L actualizados (${uniqueLocs} ubicaciones · ${scoped.length} SKUs).`
+        : `Rack ${selectedRack} actualizado (${uniqueLocs} ubicaciones · ${scoped.length} SKUs).`
+    );
   };
 
   const handleCreateUser = async (input: CreateUserInput) => {
@@ -440,7 +1051,7 @@ function WarehouseWorkspace() {
       }
       pushSnackbar('success', `Usuario @${updated.username} actualizado.`);
     } catch (err) {
-      pushSnackbar('error', err instanceof Error ? err.message : 'No se pudo actualizar usuario.');
+      pushSnackbar('error', err instanceof Error ? err.message : 'No se pudo actualizar el usuario.');
       throw err;
     }
   };
@@ -458,15 +1069,27 @@ function WarehouseWorkspace() {
     );
   }, [locators, activeMarbeteId]);
 
-  const applyMarbeteNavigation = useCallback((targetId: string) => {
-    setActiveMarbeteId(targetId);
-    setShowLoginForMarbete(false);
-    setDetailLocator(null);
-    setFormOpen(false);
-    setCsvImportOpen(false);
-    setSwitchModalState(null);
-    window.history.pushState({}, '', buildLocatorAppHref(targetId));
-  }, []);
+  const applyMarbeteNavigation = useCallback(
+    (targetId: string) => {
+      setMarbeteDirtyState({ hasUnsavedDiscount: false, hasUnsavedAdjustment: false });
+      setFormOpen(false);
+      setCsvImportOpen(false);
+      setSwitchModalState(null);
+      if (!targetId) {
+        setActiveMarbeteId(null);
+        setShowLoginForMarbete(false);
+        setActiveTab(permissions?.canViewRack ? 'rack' : 'escanear');
+        if (window.location.search || window.location.pathname !== getAppBasePath()) {
+          window.history.replaceState({}, '', getAppBasePath());
+        }
+        return;
+      }
+      setActiveMarbeteId(targetId);
+      setShowLoginForMarbete(false);
+      window.history.pushState({}, '', buildLocatorAppHref(targetId));
+    },
+    [permissions?.canViewRack]
+  );
 
   const handleScanLocatorRef = useCallback(
     (scannedRef: string) => {
@@ -485,7 +1108,7 @@ function WarehouseWorkspace() {
               scannedRef === activeMarbeteLocator.ubicacion));
 
         if (isSameLocator) {
-          pushSnackbar('info', `Ya estás consultando el localizador ${currentLabel}.`);
+          pushSnackbar('info', `Ya estás viendo ${currentLabel}.`);
           return;
         }
 
@@ -524,16 +1147,29 @@ function WarehouseWorkspace() {
     ]
   );
 
-  const syncLocatorsSilently = useCallback(async () => {
-    try {
-      const fresh = await warehouseRepository.fetchRackALocators();
-      setLocators(fresh);
-    } catch {
-      // ignore silent background sync failures
-    }
-  }, []);
+  const handleSelectSiblingLocator = useCallback(
+    (target: Locator) => {
+      if (marbeteDirtyState.hasUnsavedDiscount || marbeteDirtyState.hasUnsavedAdjustment) {
+        const currentLabel = activeMarbeteLocator?.ubicacion ?? activeMarbeteId ?? '';
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          navigator.vibrate([40, 40, 40]);
+        }
+        setSwitchModalState({
+          mode: 'blocked',
+          currentLabel,
+          targetId: target.id,
+          targetLabel: `${target.ubicacion} · ${target.sku}`,
+          reason: marbeteDirtyState.hasUnsavedDiscount ? 'descuento' : 'ajuste',
+        });
+        return;
+      }
+      applyMarbeteNavigation(target.id);
+    },
+    [marbeteDirtyState, activeMarbeteLocator, activeMarbeteId, applyMarbeteNavigation]
+  );
 
   const handleCloseMarbete = () => {
+    const backTargetLabel = permissions?.canViewRack ? 'Racks' : 'Escáner';
     if (
       activeMarbeteId &&
       (marbeteDirtyState.hasUnsavedDiscount || marbeteDirtyState.hasUnsavedAdjustment)
@@ -546,7 +1182,7 @@ function WarehouseWorkspace() {
         mode: 'blocked',
         currentLabel,
         targetId: '',
-        targetLabel: 'Rack A',
+        targetLabel: backTargetLabel,
         reason: marbeteDirtyState.hasUnsavedDiscount ? 'descuento' : 'ajuste',
       });
       return;
@@ -555,30 +1191,71 @@ function WarehouseWorkspace() {
     setActiveMarbeteId(null);
     setShowLoginForMarbete(false);
     setMarbeteDirtyState({ hasUnsavedDiscount: false, hasUnsavedAdjustment: false });
-    setActiveTab('rack');
+    setActiveTab(permissions?.canViewRack ? 'rack' : 'escanear');
     if (window.location.search || window.location.pathname !== getAppBasePath()) {
       window.history.replaceState({}, '', getAppBasePath());
     }
-    void syncLocatorsSilently();
   };
+
+  const handleOpenRackFromNotification = useCallback(
+    (rack: RackLetter) => {
+      if (!permissions?.canViewRack) return;
+
+      if (activeMarbeteId) {
+        if (marbeteDirtyState.hasUnsavedDiscount || marbeteDirtyState.hasUnsavedAdjustment) {
+          const currentLabel = activeMarbeteLocator?.ubicacion ?? activeMarbeteId;
+          if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+            navigator.vibrate([40, 40, 40]);
+          }
+          setSwitchModalState({
+            mode: 'blocked',
+            currentLabel,
+            targetId: '',
+            targetLabel: `Rack ${rack}`,
+            reason: marbeteDirtyState.hasUnsavedDiscount ? 'descuento' : 'ajuste',
+          });
+          return;
+        }
+        setSelectedRack(rack);
+        setRackPresetFilter('todos');
+        applyMarbeteNavigation('');
+        return;
+      }
+
+      setFormOpen(false);
+      setCsvImportOpen(false);
+      setRangeModalOpen(false);
+      setSelectedRack(rack);
+      setRackPresetFilter('todos');
+      setActiveTab('rack');
+    },
+    [
+      permissions?.canViewRack,
+      activeMarbeteId,
+      activeMarbeteLocator,
+      marbeteDirtyState,
+      applyMarbeteNavigation,
+    ]
+  );
 
   const handleTabChange = (tab: ActiveTab) => {
     if (tab === 'rack') {
       setRackPresetFilter('todos');
     }
     setActiveTab(tab);
-    if ((tab === 'rack' || tab === 'resumen') && userProfile) {
-      void syncLocatorsSilently();
-    }
   };
 
   const handleMarbeteLocatorUpdated = useCallback((updated: Locator) => {
+    summaryStaleRef.current = true;
     setLocators((prev) => {
       const exists = prev.some((l) => l.id === updated.id);
+      const rackLoaded =
+        allRacksLoadedRef.current || loadedRacksRef.current.has(updated.rack);
+      if (!exists && !rackLoaded) return prev;
       const next = exists
         ? prev.map((l) => (l.id === updated.id ? updated : l))
         : [...prev, updated];
-      return next.sort((a, b) => compareUbicaciones(a.ubicacion, b.ubicacion));
+      return next.sort(compareLocators);
     });
   }, []);
 
@@ -617,6 +1294,17 @@ function WarehouseWorkspace() {
     );
   }
 
+  const hasBlockingOverlay = Boolean(
+    scannerOpen ||
+      formOpen ||
+      rangeModalOpen ||
+      csvImportOpen ||
+      qrLocator ||
+      batchQrLocators ||
+      locatorPendingDelete ||
+      switchModalState
+  );
+
   if (activeMarbeteId && (!showLoginForMarbete || userProfile)) {
     return (
       <>
@@ -626,10 +1314,17 @@ function WarehouseWorkspace() {
             locatorId={activeMarbeteId}
             currentUser={userProfile}
             permissions={permissions}
+            backLabel={permissions?.canViewRack ? 'Racks' : 'Escáner'}
             onBackToWorkspace={userProfile ? handleCloseMarbete : undefined}
             onRequestLogin={() => setShowLoginForMarbete(true)}
             onOpenScanner={userProfile ? () => setScannerOpen(true) : undefined}
+            hideScannerButton={isApkMode}
             onEditLocator={permissions?.canEditLocators ? handleOpenEdit : undefined}
+            onDuplicateLocator={permissions?.canCreateLocators ? handleDuplicateLocator : undefined}
+            onAddSkuAtLocation={
+              permissions?.canCreateLocators ? handleOpenAddSkuAtLocation : undefined
+            }
+            onSelectSiblingLocator={handleSelectSiblingLocator}
             onDeleteLocator={permissions?.canDeleteLocators ? handleRequestDeleteLocator : undefined}
             onShowQr={permissions?.canGenerateQr ? (loc) => setQrLocator(loc) : undefined}
             onLocatorUpdated={handleMarbeteLocatorUpdated}
@@ -638,17 +1333,31 @@ function WarehouseWorkspace() {
           />
         </div>
 
+        {isApkMode && userProfile && !hasBlockingOverlay && !qrLocator && (
+          <FloatingQrFab
+            position={qrFabPosition}
+            onPositionChange={handleQrFabPositionChange}
+            onScan={() => setScannerOpen(true)}
+          />
+        )}
+
         {userProfile && (
           <LocatorFormSheet
             open={formOpen}
             editingLocator={editingLocator}
             templateLocator={templateLocator}
+            defaultRack={selectedRack === 'TODOS' ? 'A' : selectedRack}
+            presetUbicacion={presetFormUbicacion}
             existingLocators={locators}
             teamNames={teamNames}
+            canCreateLocators={permissions?.canCreateLocators ?? false}
+            onRackSelected={(r) => void ensureRackLoaded(r)}
             onClose={() => {
               setFormOpen(false);
               setTemplateLocator(null);
+              setPresetFormUbicacion(null);
             }}
+            onOpenRangeModal={permissions?.canCreateLocators ? handleOpenRangeModal : undefined}
             onCreate={handleCreateLocator}
             onUpdate={handleUpdateLocator}
           />
@@ -683,6 +1392,15 @@ function WarehouseWorkspace() {
         />
 
         <SnackbarHost messages={snackbars} onDismiss={dismissSnackbar} />
+
+        {userProfile && (
+          <ActivityNotificationHost
+            items={activityToasts}
+            onDismiss={dismissActivityToast}
+            onOpenLocation={handleScanLocatorRef}
+            onOpenRack={permissions?.canViewRack ? handleOpenRackFromNotification : undefined}
+          />
+        )}
       </>
     );
   }
@@ -699,19 +1417,26 @@ function WarehouseWorkspace() {
     );
   }
 
-  const navItems: { id: ActiveTab; label: string; icon: typeof LayoutGrid }[] =
-    permissions.canViewHistory
-      ? [
-          { id: 'resumen', label: 'Resumen', icon: LayoutGrid },
-          { id: 'rack', label: 'Rack A', icon: Boxes },
-          { id: 'historial', label: 'Historial', icon: History },
-          { id: 'equipo', label: 'Equipo', icon: Users },
-        ]
-      : [
-          { id: 'resumen', label: 'Resumen', icon: LayoutGrid },
-          { id: 'rack', label: 'Rack A', icon: Boxes },
-          { id: 'equipo', label: 'Equipo', icon: Users },
-        ];
+  const navItems: { id: ActiveTab; label: string; icon: typeof LayoutGrid }[] = !permissions.canViewRack
+    ? [
+        { id: 'escanear', label: 'Escanear', icon: ScanLine },
+        { id: 'equipo', label: 'Cuenta', icon: User },
+      ]
+    : [
+        ...(canShowSummary ? [{ id: 'resumen' as const, label: 'Resumen', icon: LayoutGrid }] : []),
+        { id: 'rack', label: 'Racks', icon: Boxes },
+        ...(permissions.canViewHistory
+          ? [{ id: 'historial' as const, label: 'Historial', icon: History }]
+          : []),
+        { id: 'equipo', label: 'Equipo', icon: Users },
+      ];
+
+  const mobileNavGridClass =
+    navItems.length === 4
+      ? 'grid-cols-4'
+      : navItems.length === 3
+        ? 'grid-cols-3'
+        : 'grid-cols-2';
 
   const headerRoleText = getRoleLabel(userProfile.role);
   const hideWorkspaceForPrint = Boolean(qrLocator || batchQrLocators);
@@ -728,7 +1453,11 @@ function WarehouseWorkspace() {
           <div className="w-full max-w-7xl mx-auto px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
             <button
               type="button"
-              onClick={() => setActiveTab('resumen')}
+              onClick={() =>
+                setActiveTab(
+                  !permissions.canViewRack ? 'escanear' : canShowSummary ? 'resumen' : 'rack'
+                )
+              }
               className="text-lg font-display font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
             >
               Marbete Digital Picking
@@ -736,7 +1465,7 @@ function WarehouseWorkspace() {
 
             <nav className="flex items-center gap-7 text-sm font-medium text-slate-600">
               {navItems.map((item) => {
-                const active = activeTab === item.id;
+                const active = visibleTab === item.id;
                 return (
                   <button
                     key={item.id}
@@ -760,22 +1489,24 @@ function WarehouseWorkspace() {
             </nav>
 
             <div className="flex items-center gap-2.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setScannerOpen(true)}
-                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <ScanLine className="w-4 h-4" />
-                <span>Escanear QR</span>
-              </button>
+              {!isApkMode && (
+                <button
+                  type="button"
+                  onClick={() => setScannerOpen(true)}
+                  className="min-h-[44px] px-3.5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <ScanLine className="w-4 h-4" />
+                  <span>Escanear QR</span>
+                </button>
+              )}
 
               <Popover
                 ariaLabel="Cuenta de usuario"
-                widthClass="w-60"
+                widthClass="w-56"
                 trigger={
                   <button
                     type="button"
-                    className="min-h-[40px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                    className="min-h-[44px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <User className="w-3.5 h-3.5 text-blue-700" />
                     <span>@{userProfile.username}</span>
@@ -791,30 +1522,17 @@ function WarehouseWorkspace() {
                       </p>
                       <p className="text-xs text-blue-700 font-semibold">{headerRoleText}</p>
                     </div>
-                    <div className="space-y-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          close();
-                          setActiveTab('equipo');
-                        }}
-                        className="w-full min-h-[38px] px-3 rounded-xl text-left text-xs font-semibold text-slate-700 hover:bg-slate-100 flex items-center gap-2 cursor-pointer"
-                      >
-                        <Users className="w-4 h-4 text-slate-500" />
-                        <span>Mi perfil y equipo</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          close();
-                          void handleSignOut();
-                        }}
-                        className="w-full min-h-[38px] px-3 rounded-xl text-left text-xs font-semibold text-rose-700 hover:bg-rose-50 flex items-center gap-2 cursor-pointer"
-                      >
-                        <LogOut className="w-4 h-4" />
-                        <span>Cerrar sesión</span>
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        close();
+                        void handleSignOut();
+                      }}
+                      className="w-full min-h-[40px] px-3 rounded-xl text-left text-xs font-semibold text-rose-700 hover:bg-rose-50 flex items-center gap-2 cursor-pointer"
+                    >
+                      <LogOut className="w-4 h-4" />
+                      <span>Cerrar sesión</span>
+                    </button>
                   </div>
                 )}
               </Popover>
@@ -822,7 +1540,7 @@ function WarehouseWorkspace() {
           </div>
         </header>
 
-        {/* Encabezado Móvil Handheld */}
+        {/* Encabezado Móvil */}
         <header className="md:hidden px-4 pt-3.5 pb-2 flex items-center justify-between gap-2">
           <div className="min-w-0">
             <span className="text-base font-display font-bold tracking-tight text-slate-900 block truncate">
@@ -833,49 +1551,70 @@ function WarehouseWorkspace() {
             </span>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setScannerOpen(true)}
-            className="min-h-[40px] px-3 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <ScanLine className="w-4 h-4" />
-            <span>Escanear QR</span>
-          </button>
+          {!isApkMode && (
+            <button
+              type="button"
+              onClick={() => setScannerOpen(true)}
+              className="min-h-[44px] px-3.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <ScanLine className="w-4 h-4" />
+              <span>Escanear QR</span>
+            </button>
+          )}
         </header>
 
         <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-3 md:pt-8">
           <AnimatePresence mode="wait">
             <motion.div
-              key={activeTab}
+              key={visibleTab}
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
             >
-              {activeTab === 'resumen' && (
+              {visibleTab === 'escanear' && !permissions.canViewRack && (
+                <PickerScanHome
+                  user={userProfile}
+                  hideScannerButton={isApkMode}
+                  onOpenScanner={() => setScannerOpen(true)}
+                />
+              )}
+
+              {visibleTab === 'resumen' && canShowSummary && (
                 <BentoSummary
                   locators={locators}
-                  loading={locatorsLoading}
-                  userRole={userProfile.role}
-                  permissions={permissions}
+                  summaryData={summaryData}
+                  loading={summaryLoading}
+                  responsibleOnly={isApkMode}
+                  responsibleUserName={userProfile.displayName}
+                  hideScannerButton={isApkMode}
                   onGoToRack={(preset) => {
                     setRackPresetFilter(preset ?? 'todos');
                     setActiveTab('rack');
                   }}
-                  onViewDetail={(loc) => setDetailLocator(loc)}
-                  onShowQr={(loc) => setQrLocator(loc)}
+                  onOpenMarbete={handleOpenMarbete}
+                  onOpenScanner={() => setScannerOpen(true)}
                 />
               )}
 
-              {activeTab === 'rack' && (
+              {visibleTab === 'rack' && permissions.canViewRack && (
                 <RackListView
                   locators={locators}
                   loading={locatorsLoading}
                   permissions={permissions}
                   presetStockFilter={rackPresetFilter}
+                  selectedRack={selectedRack}
+                  loadedRacks={loadedRacks}
+                  allRacksLoaded={allRacksLoaded}
+                  rackCountsOverride={rackCountsOverride}
+                  totalAllCountOverride={totalAllCountOverride}
+                  onSelectedRackChange={setSelectedRack}
                   onRefresh={handleRefreshRack}
+                  onOpenRangeCreate={
+                    permissions.canCreateLocators ? handleOpenRangeModal : undefined
+                  }
                   onOpenCsvImport={
-                    permissions.canEditLocators ? () => setCsvImportOpen(true) : undefined
+                    permissions.canCreateLocators ? handleOpenCsvImport : undefined
                   }
                   onOpenBatchQr={
                     permissions.canGenerateQr ? (visible) => setBatchQrLocators(visible) : undefined
@@ -886,18 +1625,16 @@ function WarehouseWorkspace() {
                           exportRackInventoryCsv(visible);
                           pushSnackbar(
                             'success',
-                            `Inventario Rack A exportado (${visible.length} localizadores).`
+                            `Archivo CSV descargado (${visible.length} SKUs).`
                           );
                         }
                       : undefined
                   }
-                  onViewDetail={(loc) => setDetailLocator(loc)}
-                  onEdit={handleOpenEdit}
-                  onShowQr={(loc) => setQrLocator(loc)}
+                  onOpenMarbete={handleOpenMarbete}
                 />
               )}
 
-              {activeTab === 'historial' && permissions.canViewHistory && (
+              {visibleTab === 'historial' && permissions.canViewHistory && (
                 <HistoryAuditView
                   locators={locators}
                   onOpenMarbeteById={handleScanLocatorRef}
@@ -905,7 +1642,7 @@ function WarehouseWorkspace() {
                 />
               )}
 
-              {activeTab === 'equipo' && (
+              {visibleTab === 'equipo' && (
                 <TeamAndProfileView
                   currentUser={userProfile}
                   permissions={permissions}
@@ -913,16 +1650,24 @@ function WarehouseWorkspace() {
                   onCreateUser={handleCreateUser}
                   onUpdateUser={handleUpdateUser}
                   onSignOut={handleSignOut}
-                  onNotify={pushSnackbar}
                 />
               )}
             </motion.div>
           </AnimatePresence>
         </main>
 
-        {/* FAB único para crear localizador en Rack A */}
+        {/* FAB flotante arrastrable de escaneo QR en versión APK */}
+        {isApkMode && !hasBlockingOverlay && (
+          <FloatingQrFab
+            position={qrFabPosition}
+            onPositionChange={handleQrFabPositionChange}
+            onScan={() => setScannerOpen(true)}
+          />
+        )}
+
+        {/* FAB único para crear localizador en Racks A–L (solo Admin y Gerente) */}
         <AnimatePresence>
-          {permissions.canEditLocators && activeTab === 'rack' && (
+          {permissions.canCreateLocators && visibleTab === 'rack' && (
             <motion.button
               type="button"
               initial={{ opacity: 0, scale: 0.8 }}
@@ -933,6 +1678,7 @@ function WarehouseWorkspace() {
               onClick={() => {
                 setEditingLocator(null);
                 setTemplateLocator(null);
+                setPresetFormUbicacion(null);
                 setFormOpen(true);
               }}
               aria-label="Nuevo localizador"
@@ -947,13 +1693,11 @@ function WarehouseWorkspace() {
         {/* Tab Bar inferior móvil */}
         <nav
           aria-label="Navegación principal"
-          className={`md:hidden fixed bottom-0 left-0 right-0 z-40 h-14 glass-surface border-t border-slate-200 grid items-center ${
-            permissions.canViewHistory ? 'grid-cols-4' : 'grid-cols-3'
-          }`}
+          className={`md:hidden fixed bottom-0 left-0 right-0 z-40 h-14 glass-surface border-t border-slate-200 grid items-center ${mobileNavGridClass}`}
         >
           {navItems.map((item) => {
             const Icon = item.icon;
-            const active = activeTab === item.id;
+            const active = visibleTab === item.id;
             return (
               <button
                 key={item.id}
@@ -982,35 +1726,44 @@ function WarehouseWorkspace() {
         open={formOpen}
         editingLocator={editingLocator}
         templateLocator={templateLocator}
+        defaultRack={selectedRack === 'TODOS' ? 'A' : selectedRack}
+        presetUbicacion={presetFormUbicacion}
         existingLocators={locators}
         teamNames={teamNames}
+        canCreateLocators={permissions.canCreateLocators}
+        onRackSelected={(r) => void ensureRackLoaded(r)}
         onClose={() => {
           setFormOpen(false);
           setTemplateLocator(null);
+          setPresetFormUbicacion(null);
         }}
+        onOpenRangeModal={permissions.canCreateLocators ? handleOpenRangeModal : undefined}
         onCreate={handleCreateLocator}
         onUpdate={handleUpdateLocator}
+      />
+
+      <RangeLocatorModal
+        open={rangeModalOpen}
+        defaultRack={rangeDefaultRack}
+        defaultMode={rangeDefaultMode}
+        canDeleteRange={permissions.canDeleteLocators}
+        existingLocators={locators}
+        teamNames={teamNames}
+        loadingRack={locatorsLoading}
+        rackCountsOverride={rackCountsOverride}
+        onRackSelected={(r) => void ensureRackLoaded(r)}
+        onClose={() => setRangeModalOpen(false)}
+        onCreateRange={handleCreateLocatorRange}
+        onAssignSkuRange={handleAssignSkuRange}
+        onAssignResponsibleRange={handleAssignResponsibleRange}
+        onDeleteRange={handleDeleteLocatorRange}
       />
 
       <CsvImportModal
         open={csvImportOpen}
         existingLocators={locators}
-        teamNames={teamNames}
         onClose={() => setCsvImportOpen(false)}
         onImportValid={handleBulkImportLocators}
-      />
-
-      <LocatorDetailSheet
-        locator={detailLocator}
-        canEdit={permissions.canEditLocators}
-        canDelete={permissions.canDeleteLocators}
-        canGenerateQr={permissions.canGenerateQr}
-        onClose={() => setDetailLocator(null)}
-        onEdit={handleOpenEdit}
-        onDuplicate={permissions.canEditLocators ? handleDuplicateLocator : undefined}
-        onDelete={permissions.canDeleteLocators ? handleRequestDeleteLocator : undefined}
-        onShowQr={(loc) => setQrLocator(loc)}
-        onOpenMarbete={handleOpenMarbete}
       />
 
       <DeleteLocatorModal
@@ -1032,6 +1785,10 @@ function WarehouseWorkspace() {
       <BatchQrPrintSheet
         open={Boolean(batchQrLocators)}
         locators={batchQrLocators ?? []}
+        allLocators={locators}
+        defaultRack={selectedRack === 'TODOS' ? 'A' : selectedRack}
+        loadingRack={locatorsLoading}
+        onRackSelected={(r) => void ensureRackLoaded(r)}
         onClose={() => setBatchQrLocators(null)}
       />
 
@@ -1042,6 +1799,13 @@ function WarehouseWorkspace() {
       />
 
       <SnackbarHost messages={snackbars} onDismiss={dismissSnackbar} />
+
+      <ActivityNotificationHost
+        items={activityToasts}
+        onDismiss={dismissActivityToast}
+        onOpenLocation={handleScanLocatorRef}
+        onOpenRack={permissions.canViewRack ? handleOpenRackFromNotification : undefined}
+      />
     </>
   );
 }

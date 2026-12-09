@@ -1,6 +1,6 @@
-import type { CreateLocatorInput, Locator } from '../types/warehouse';
+import { RACK_LETTERS, type CreateLocatorInput, type Locator, type RackLetter } from '../types/warehouse';
 
-// Límites de validación para localizadores Rack A (sincronizados con Supabase)
+// Límites de validación para localizadores Racks A-L (sincronizados con Supabase)
 export const BLUEPRINT_LIMITS = {
   UID_MAX: 128,
   DISPLAY_NAME_MAX: 80,
@@ -21,10 +21,40 @@ export const BLUEPRINT_LIMITS = {
   CANTIDAD_MAX: 1000000,
 } as const;
 
-export const UBICACION_REGEX = /^A-(0[1-9]|[1-4][0-9]|5[0-4])-1$/;
+export const TOTAL_BAYS_PER_RACK = 54;
+export const RACK_FIXED_ROW = 1;
+export const UBICACION_REGEX = /^[A-L]-(0[1-9]|[1-4][0-9]|5[0-4])-1$/;
 export const SKU_REGEX = /^[a-zA-Z0-9._\-/]+$/;
 export const CADUCIDAD_REGEX = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 export const ID_REGEX = /^[a-zA-Z0-9_\-]+$/;
+
+export function isValidRackLetter(value: string): value is RackLetter {
+  return (RACK_LETTERS as readonly string[]).includes(value);
+}
+
+export function formatUbicacionCode(rack: RackLetter, bay: number): string {
+  const safeBay = Math.max(1, Math.min(TOTAL_BAYS_PER_RACK, Math.trunc(bay)));
+  return `${rack}-${String(safeBay).padStart(2, '0')}-${RACK_FIXED_ROW}`;
+}
+
+export function isLocatorEmpty(loc: Pick<Locator, 'sku'>): boolean {
+  return !loc.sku.trim();
+}
+
+export function buildUbicacionRange(
+  rack: RackLetter,
+  startBay: number,
+  endBay: number
+): string[] {
+  const start = Math.max(1, Math.min(TOTAL_BAYS_PER_RACK, Math.trunc(startBay)));
+  const end = Math.max(1, Math.min(TOTAL_BAYS_PER_RACK, Math.trunc(endBay)));
+  if (start > end) return [];
+  const list: string[] = [];
+  for (let b = start; b <= end; b += 1) {
+    list.push(formatUbicacionCode(rack, b));
+  }
+  return list;
+}
 
 export function normalizeSku(raw: string): string {
   return raw.trim().toUpperCase().replace(/\s+/g, '');
@@ -85,30 +115,47 @@ export function isValidCalendarDate(isoDate: string): boolean {
 
 export function normalizeUbicacion(raw: string): string {
   const cleaned = raw.trim().toUpperCase().replace(/\s+/g, '');
-  // Permite escribir A-1-1 y normaliza visualmente solo si coincide patrón simple
-  const match = /^A-(\d{1,2})-(\d{1,2})$/.exec(cleaned);
+  // Permite escribir B-1-1 y normaliza visualmente solo si coincide patrón simple
+  const match = /^([A-L])-(\d{1,2})-(\d{1,2})$/.exec(cleaned);
   if (match) {
-    const bay = match[1].padStart(2, '0');
-    const level = String(parseInt(match[2], 10));
-    return `A-${bay}-${level}`;
+    const rack = match[1];
+    const bay = match[2].padStart(2, '0');
+    const level = String(parseInt(match[3], 10));
+    return `${rack}-${bay}-${level}`;
   }
   return cleaned;
 }
 
+export function extractRackLetter(ubicacion: string): RackLetter {
+  const match = /^([A-L])-/.exec(ubicacion.trim().toUpperCase());
+  if (match && isValidRackLetter(match[1])) {
+    return match[1];
+  }
+  return 'A';
+}
+
 export function extractBayNumber(ubicacion: string): number {
-  const match = /^A-(\d{2})-/.exec(ubicacion);
+  const match = /^[A-L]-(\d{2})-/.exec(ubicacion.trim().toUpperCase());
   return match ? parseInt(match[1], 10) : 0;
 }
 
 export function extractLevelNumber(ubicacion: string): number {
-  const match = /^A-\d{2}-(\d+)$/.exec(ubicacion);
+  const match = /^[A-L]-\d{2}-(\d+)$/.exec(ubicacion.trim().toUpperCase());
   return match ? parseInt(match[1], 10) : 0;
 }
 
 export function compareUbicaciones(a: string, b: string): number {
+  const rackDiff = extractRackLetter(a).localeCompare(extractRackLetter(b));
+  if (rackDiff !== 0) return rackDiff;
   const bayDiff = extractBayNumber(a) - extractBayNumber(b);
   if (bayDiff !== 0) return bayDiff;
   return extractLevelNumber(a) - extractLevelNumber(b);
+}
+
+export function compareLocators(a: Pick<Locator, 'ubicacion' | 'sku'>, b: Pick<Locator, 'ubicacion' | 'sku'>): number {
+  const locDiff = compareUbicaciones(a.ubicacion, b.ubicacion);
+  if (locDiff !== 0) return locDiff;
+  return a.sku.localeCompare(b.sku, 'es');
 }
 
 export interface LocatorValidationErrors {
@@ -130,7 +177,7 @@ export function validateLocatorForm(
 ): LocatorValidationErrors {
   const errors: LocatorValidationErrors = {};
   const ubicacion = normalizeUbicacion(input.ubicacion);
-  const sku = input.sku.trim();
+  const sku = normalizeSku(input.sku);
   const lote = input.lote.trim();
   const caducidad = input.caducidad.trim();
   const talla = input.talla.trim();
@@ -140,14 +187,7 @@ export function validateLocatorForm(
   if (!ubicacion) {
     errors.ubicacion = 'La ubicación es obligatoria.';
   } else if (!UBICACION_REGEX.test(ubicacion)) {
-    errors.ubicacion = 'Formato válido: A-01-1 hasta A-54-1 (ej. A-08-1).';
-  } else {
-    const duplicate = existingLocators.find(
-      (loc) => loc.ubicacion === ubicacion && loc.id !== editingId
-    );
-    if (duplicate) {
-      errors.ubicacion = `La ubicación ${ubicacion} ya está ocupada (${duplicate.sku}).`;
-    }
+    errors.ubicacion = 'Formato válido: A-01-1 hasta L-54-1 (fila 1, ej. B-08-1).';
   }
 
   if (!sku) {
@@ -156,6 +196,17 @@ export function validateLocatorForm(
     errors.sku = `Debe tener entre ${BLUEPRINT_LIMITS.SKU_MIN} y ${BLUEPRINT_LIMITS.SKU_MAX} caracteres.`;
   } else if (!SKU_REGEX.test(sku)) {
     errors.sku = 'Solo letras, números y . _ - / sin espacios.';
+  } else if (ubicacion && UBICACION_REGEX.test(ubicacion)) {
+    const duplicate = existingLocators.find(
+      (loc) =>
+        loc.ubicacion === ubicacion &&
+        Boolean(loc.sku.trim()) &&
+        normalizeSku(loc.sku) === sku &&
+        loc.id !== editingId
+    );
+    if (duplicate) {
+      errors.sku = `El SKU ${sku} ya está registrado en ${ubicacion}.`;
+    }
   }
 
   if (lote.length > BLUEPRINT_LIMITS.LOTE_MAX) {
@@ -207,7 +258,7 @@ export function validateLocatorForm(
 export function sanitizeLocatorPayload(raw: CreateLocatorInput): CreateLocatorInput {
   return {
     ubicacion: normalizeUbicacion(raw.ubicacion).slice(0, BLUEPRINT_LIMITS.UBICACION_MAX),
-    sku: raw.sku.trim().slice(0, BLUEPRINT_LIMITS.SKU_MAX),
+    sku: normalizeSku(raw.sku).slice(0, BLUEPRINT_LIMITS.SKU_MAX),
     lote: raw.lote.trim().slice(0, BLUEPRINT_LIMITS.LOTE_MAX),
     caducidad: raw.caducidad.trim().slice(0, 10),
     talla: raw.talla.trim().slice(0, BLUEPRINT_LIMITS.TALLA_MAX),

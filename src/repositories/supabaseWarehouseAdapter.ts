@@ -4,26 +4,51 @@ import {
   saveSessionToken,
 } from '../lib/sessionStore';
 import { callSupabaseRpc, supabase } from '../lib/supabase';
-import type {
-  AuditMovementEntry,
-  CreateLocatorInput,
-  CreateMovementInput,
-  CreateUserInput,
-  Locator,
-  LocatorMovement,
-  LoginInput,
-  MarbeteData,
-  SessionStatus,
-  UpdateLocatorInput,
-  UpdateUserInput,
-  UserProfile,
-  UserRole,
+import {
+  RACK_LETTERS,
+  type AssignResponsibleRangeInput,
+  type AssignResponsibleRangeResult,
+  type AssignSkuRangeInput,
+  type AssignSkuRangeResult,
+  type AuditMovementEntry,
+  type CreateLocatorInput,
+  type CreateLocatorRangeInput,
+  type CreateLocatorRangeResult,
+  type CreateMovementInput,
+  type CreateUserInput,
+  type DeleteLocatorRangeInput,
+  type DeleteLocatorRangeResult,
+  type Locator,
+  type LocatorMovement,
+  type LocatorRealtimeDelta,
+  type LoginInput,
+  type MarbeteData,
+  type QrFabPosition,
+  type RackLetter,
+  type RackSummaryBucket,
+  type SessionStatus,
+  type UpdateLocatorInput,
+  type UpdateUserInput,
+  type UserProfile,
+  type UserRole,
+  type WarehouseActivityEvent,
+  type WarehouseSummaryData,
 } from '../types/warehouse';
+import { getExpirationStatus } from '../utils/expiration';
+import { isUserResponsibleForLocator } from '../utils/responsibility';
 import { getRolePermissions } from '../utils/roles';
 import {
-  compareUbicaciones,
+  BLUEPRINT_LIMITS,
+  compareLocators,
+  extractRackLetter,
+  isLocatorEmpty,
+  isValidCalendarDate,
+  isValidRackLetter,
+  normalizeSku,
   normalizeUbicacion,
   sanitizeLocatorPayload,
+  SKU_REGEX,
+  TOTAL_BAYS_PER_RACK,
   UBICACION_REGEX,
 } from '../utils/validation';
 import type { IWarehouseRepository } from './warehouseRepository';
@@ -87,10 +112,13 @@ function mapSupabaseUser(rawInput: unknown): UserProfile {
 function mapSupabaseLocator(rawInput: unknown, publicMode = false): Locator {
   const row = (rawInput ?? {}) as Record<string, unknown>;
   const id = String(row.id ?? '');
+  const ubicacion = String(row.ubicacion ?? '');
+  const rawRack = String(row.rack ?? '').trim().toUpperCase();
+  const rack = isValidRackLetter(rawRack) ? rawRack : extractRackLetter(ubicacion);
   return {
     id,
-    ubicacion: String(row.ubicacion ?? ''),
-    rack: 'A',
+    ubicacion,
+    rack,
     sku: String(row.sku ?? ''),
     lote: String(row.lote ?? ''),
     caducidad: String(row.caducidad ?? ''),
@@ -99,7 +127,7 @@ function mapSupabaseLocator(rawInput: unknown, publicMode = false): Locator {
     saldoActual: Number(row.saldoActual ?? row.saldo_actual ?? 0),
     responsableFijo: String(row.responsableFijo ?? row.responsable_fijo ?? ''),
     descripcion: String(row.descripcion ?? ''),
-    qrPath: String(row.qrPath ?? row.qr_path ?? `/?localizador=${id}`),
+    qrPath: String(row.qrPath ?? row.qr_path ?? `/?localizador=${ubicacion || id}`),
     movimientosCount: Number(row.movimientosCount ?? row.movimientos_count ?? 0),
     createdBy: publicMode ? '' : String(row.createdBy ?? row.created_by ?? ''),
     updatedBy: publicMode ? '' : String(row.updatedBy ?? row.updated_by ?? ''),
@@ -137,6 +165,169 @@ function mapAuditMovementEntry(rawInput: unknown): AuditMovementEntry {
     sku: String(row.sku ?? ''),
     lote: String(row.lote ?? ''),
     talla: String(row.talla ?? ''),
+  };
+}
+
+function mapSupabaseActivityEvent(rawInput: unknown): WarehouseActivityEvent {
+  const row = (rawInput ?? {}) as Record<string, unknown>;
+  const eventType = String(row.event_type ?? row.eventType ?? row.tipo ?? 'update').trim();
+  const ubicacion = String(row.ubicacion ?? row.location ?? '').trim();
+  const rawRack = String(row.rack ?? '').trim().toUpperCase();
+  const rack =
+    isValidRackLetter(rawRack)
+      ? rawRack
+      : ubicacion
+        ? extractRackLetter(ubicacion)
+        : '';
+  const sku = String(row.sku ?? '').trim();
+  const responsableFijo = String(
+    row.responsable_fijo ?? row.responsableFijo ?? ''
+  ).trim();
+  const actorUid = String(
+    row.actor_uid ?? row.actorUid ?? row.usuario_uid ?? row.usuarioUid ?? ''
+  ).trim();
+  const actorName = String(
+    row.actor_name ?? row.actorName ?? row.usuario_nombre ?? row.usuarioNombre ?? ''
+  ).trim();
+  const affectedCount = Math.max(
+    1,
+    Number(row.affected_count ?? row.affectedCount ?? 1) || 1
+  );
+  const rawSummary = String(
+    row.summary ?? row.mensaje ?? row.message ?? row.detalle ?? ''
+  ).trim();
+
+  let summary = rawSummary;
+  if (!summary) {
+    const target = ubicacion || (rack ? `Rack ${rack}` : 'inventario');
+    if (eventType === 'descuento') {
+      summary = `Descuento en ${target}${sku ? ` (${sku})` : ''}`;
+    } else if (eventType === 'ajuste') {
+      summary = `Ajuste de saldo en ${target}${sku ? ` (${sku})` : ''}`;
+    } else if (eventType === 'create') {
+      summary = `Nuevo marbete en ${target}`;
+    } else if (eventType === 'delete') {
+      summary = `Marbete eliminado en ${target}`;
+    } else if (eventType === 'create_range') {
+      summary = `Se crearon ${affectedCount} ubicaciones en ${target}`;
+    } else if (eventType === 'delete_range') {
+      summary = `Se eliminaron ${affectedCount} localizadores en ${target}`;
+    } else if (eventType === 'assign_responsible_range') {
+      summary = `Responsable asignado en ${target}`;
+    } else if (eventType === 'assign_sku_range') {
+      summary = `SKU ${sku || 'asignado'} por rango en ${target}`;
+    } else {
+      summary = `Cambio en ${target}`;
+    }
+  }
+
+  return {
+    id:
+      String(row.id ?? '').trim() ||
+      `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    eventType,
+    rack,
+    ubicacion,
+    sku,
+    responsableFijo,
+    actorUid,
+    actorName,
+    summary,
+    affectedCount,
+    createdAt: String(row.created_at ?? row.createdAt ?? new Date().toISOString()),
+  };
+}
+
+function buildSummaryFromLocators(locators: Locator[]): WarehouseSummaryData {
+  const uniqueSet = new Set<string>();
+  const rackMap = new Map<
+    RackLetter,
+    { locations: Set<string>; skus: number; empty: number; saldo: number; inicial: number }
+  >();
+  for (const letter of RACK_LETTERS) {
+    rackMap.set(letter, {
+      locations: new Set<string>(),
+      skus: 0,
+      empty: 0,
+      saldo: 0,
+      inicial: 0,
+    });
+  }
+
+  let emptyCount = 0;
+  let totalSaldo = 0;
+  let totalInicial = 0;
+  let withStockCount = 0;
+  let healthyCount = 0;
+  let soonCount = 0;
+  let expiredCount = 0;
+  let depletedCount = 0;
+
+  for (const loc of locators) {
+    uniqueSet.add(loc.ubicacion);
+    const rack = extractRackLetter(loc.ubicacion);
+    const bucket = rackMap.get(rack);
+    if (bucket) {
+      bucket.locations.add(loc.ubicacion);
+      bucket.saldo += loc.saldoActual;
+      bucket.inicial += loc.cantidadInicial;
+    }
+
+    totalSaldo += loc.saldoActual;
+    totalInicial += loc.cantidadInicial;
+    if (loc.saldoActual > 0) withStockCount += 1;
+
+    if (isLocatorEmpty(loc)) {
+      emptyCount += 1;
+      if (bucket) bucket.empty += 1;
+      continue;
+    }
+
+    if (bucket) bucket.skus += 1;
+
+    if (loc.saldoActual === 0) {
+      depletedCount += 1;
+      continue;
+    }
+
+    const exp = getExpirationStatus(loc.caducidad);
+    if (exp.status === 'expired') expiredCount += 1;
+    else if (exp.status === 'soon') soonCount += 1;
+    else healthyCount += 1;
+  }
+
+  const recent = [...locators]
+    .filter((l) => !isLocatorEmpty(l))
+    .sort((a, b) => {
+      const tA = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
+      const tB = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
+      return tB - tA;
+    })
+    .slice(0, 4);
+
+  return {
+    uniqueLocations: uniqueSet.size,
+    skuCount: locators.length - emptyCount,
+    emptyCount,
+    totalSaldo,
+    totalInicial,
+    withStockCount,
+    healthyCount,
+    soonCount,
+    expiredCount,
+    depletedCount,
+    byRack: RACK_LETTERS.map((letter) => {
+      const b = rackMap.get(letter)!;
+      return {
+        rack: letter,
+        locations: b.locations.size,
+        skus: b.skus,
+        empty: b.empty,
+        saldo: b.saldo,
+        inicial: b.inicial,
+      };
+    }),
+    recent,
   };
 }
 
@@ -373,15 +564,157 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
     return updated;
   }
 
-  async fetchRackALocators(): Promise<Locator[]> {
+  async fetchSummary(responsibleOnly = false): Promise<WarehouseSummaryData> {
+    const { user, token } = await requireSessionAuth();
+
+    try {
+      const raw = await callSupabaseRpc<Record<string, unknown>>('warehouse_summary_get', {
+        p_token: token,
+        p_responsible_only: responsibleOnly,
+      });
+
+      if (raw && typeof raw === 'object' && Array.isArray(raw.by_rack ?? raw.byRack)) {
+        const rawByRack = (raw.by_rack ?? raw.byRack) as Record<string, unknown>[];
+        const rackMap = new Map<RackLetter, RackSummaryBucket>();
+        for (const letter of RACK_LETTERS) {
+          rackMap.set(letter, {
+            rack: letter,
+            locations: 0,
+            skus: 0,
+            empty: 0,
+            saldo: 0,
+            inicial: 0,
+          });
+        }
+        for (const item of rawByRack) {
+          const letterRaw = String(item.rack ?? '').trim().toUpperCase();
+          if (!isValidRackLetter(letterRaw)) continue;
+          rackMap.set(letterRaw, {
+            rack: letterRaw,
+            locations: Number(item.locations ?? 0),
+            skus: Number(item.skus ?? 0),
+            empty: Number(item.empty ?? 0),
+            saldo: Number(item.saldo ?? 0),
+            inicial: Number(item.inicial ?? 0),
+          });
+        }
+
+        const rawRecent = Array.isArray(raw.recent) ? raw.recent : [];
+        return {
+          uniqueLocations: Number(raw.unique_locations ?? raw.uniqueLocations ?? 0),
+          skuCount: Number(raw.sku_count ?? raw.skuCount ?? 0),
+          emptyCount: Number(raw.empty_count ?? raw.emptyCount ?? 0),
+          totalSaldo: Number(raw.total_saldo ?? raw.totalSaldo ?? 0),
+          totalInicial: Number(raw.total_inicial ?? raw.totalInicial ?? 0),
+          withStockCount: Number(raw.with_stock_count ?? raw.withStockCount ?? 0),
+          healthyCount: Number(raw.healthy_count ?? raw.healthyCount ?? 0),
+          soonCount: Number(raw.soon_count ?? raw.soonCount ?? 0),
+          expiredCount: Number(raw.expired_count ?? raw.expiredCount ?? 0),
+          depletedCount: Number(raw.depleted_count ?? raw.depletedCount ?? 0),
+          byRack: RACK_LETTERS.map((r) => rackMap.get(r)!),
+          recent: rawRecent.map((row) => mapSupabaseLocator(row, false)),
+        };
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        !msg.includes('Falta ejecutar el código SQL') &&
+        !msg.includes('Could not find the function') &&
+        !msg.includes('PGRST202')
+      ) {
+        throw err;
+      }
+    }
+
+    // Fallback seguro si todavía no se ejecuta el SQL de warehouse_summary_get
+    const all = await this.fetchRackALocators();
+    const scoped = responsibleOnly
+      ? all.filter((loc) => isUserResponsibleForLocator(user, loc))
+      : all;
+    return buildSummaryFromLocators(scoped);
+  }
+
+  async fetchLocatorsByRack(rack: RackLetter | 'TODOS'): Promise<Locator[]> {
     const { token } = await requireSessionAuth();
-    const raw = await callSupabaseRpc<unknown[]>('warehouse_locators_list', {
-      p_token: token,
-    });
+    let raw: unknown[];
+    try {
+      raw = await callSupabaseRpc<unknown[]>('warehouse_locators_list', {
+        p_token: token,
+        ...(rack !== 'TODOS' ? { p_rack: rack } : {}),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        rack !== 'TODOS' &&
+        (msg.includes('Falta ejecutar el código SQL') ||
+          msg.includes('Could not find the function') ||
+          msg.includes('PGRST202'))
+      ) {
+        raw = await callSupabaseRpc<unknown[]>('warehouse_locators_list', {
+          p_token: token,
+        });
+      } else {
+        throw err;
+      }
+    }
+
     const rows = Array.isArray(raw) ? raw : [];
     const items = rows.map((row) => mapSupabaseLocator(row, false));
-    items.sort((a, b) => compareUbicaciones(a.ubicacion, b.ubicacion));
-    return items;
+    const scoped = rack === 'TODOS' ? items : items.filter((l) => l.rack === rack);
+    scoped.sort(compareLocators);
+    return scoped;
+  }
+
+  async fetchRackALocators(): Promise<Locator[]> {
+    return this.fetchLocatorsByRack('TODOS');
+  }
+
+  subscribeLocatorChanges(onDelta: (delta: LocatorRealtimeDelta) => void): () => void {
+    let active = true;
+    const channelName = `locators-delta-${Math.random().toString(36).slice(2, 9)}`;
+
+    const channel = supabase
+      .channel(channelName)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'warehouse_locators',
+        },
+        (payload) => {
+          if (!active) return;
+          if (payload.eventType === 'DELETE') {
+            const oldRow = (payload.old ?? {}) as Record<string, unknown>;
+            const deletedId = String(oldRow.id ?? '');
+            const deletedUbicacion = oldRow.ubicacion ? String(oldRow.ubicacion) : undefined;
+            if (deletedId) {
+              onDelta({
+                eventType: 'DELETE',
+                deletedId,
+                deletedUbicacion,
+              });
+            }
+            return;
+          }
+
+          if (payload.new && typeof payload.new === 'object') {
+            const mapped = mapSupabaseLocator(payload.new, false);
+            if (mapped.id) {
+              onDelta({
+                eventType: payload.eventType === 'INSERT' ? 'INSERT' : 'UPDATE',
+                locator: mapped,
+              });
+            }
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      active = false;
+      void supabase.removeChannel(channel);
+    };
   }
 
   subscribeRackALocators(
@@ -437,21 +770,31 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
     };
   }
 
-  async checkUbicacionAvailable(ubicacion: string, excludeId?: string): Promise<boolean> {
+  async checkUbicacionAvailable(
+    ubicacion: string,
+    sku?: string,
+    excludeId?: string
+  ): Promise<boolean> {
     const normalized = normalizeUbicacion(ubicacion);
     if (!UBICACION_REGEX.test(normalized)) return false;
 
-    const available = await callSupabaseRpc<boolean>('warehouse_locators_check_available', {
-      p_ubicacion: normalized,
-      p_exclude_id: excludeId ?? null,
-    });
-    return Boolean(available);
+    const normalizedSku = sku ? normalizeSku(sku) : '';
+    try {
+      const available = await callSupabaseRpc<boolean>('warehouse_locators_check_available', {
+        p_ubicacion: normalized,
+        p_sku: normalizedSku || null,
+        p_exclude_id: excludeId ?? null,
+      });
+      return Boolean(available);
+    } catch {
+      return true;
+    }
   }
 
   async createLocator(input: CreateLocatorInput): Promise<Locator> {
     const { token } = await requireAuthorizedAuth(
-      (r) => getRolePermissions(r).canEditLocators,
-      'Tu rol no tiene permisos para crear localizadores.'
+      (r) => getRolePermissions(r).canCreateLocators,
+      'Solo Admin o Gerente pueden crear localizadores.'
     );
     const sanitized = sanitizeLocatorPayload(input);
 
@@ -468,6 +811,294 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
     });
 
     return mapSupabaseLocator(raw, false);
+  }
+
+  async createLocatorRange(
+    input: CreateLocatorRangeInput
+  ): Promise<CreateLocatorRangeResult> {
+    const { token } = await requireAuthorizedAuth(
+      (r) => getRolePermissions(r).canCreateLocators,
+      'Solo Admin o Gerente pueden crear localizadores.'
+    );
+
+    if (!isValidRackLetter(input.rack)) {
+      throw new Error('Selecciona una letra de rack válida (A–L).');
+    }
+
+    const startBay = Math.trunc(input.startBay);
+    const endBay = Math.trunc(input.endBay);
+    if (
+      !Number.isInteger(startBay) ||
+      !Number.isInteger(endBay) ||
+      startBay < 1 ||
+      endBay > TOTAL_BAYS_PER_RACK ||
+      startBay > endBay
+    ) {
+      throw new Error(`El rango de columnas debe estar entre 01 y ${TOTAL_BAYS_PER_RACK}.`);
+    }
+
+    const responsable = (input.responsableFijo ?? '')
+      .trim()
+      .slice(0, BLUEPRINT_LIMITS.RESPONSABLE_MAX);
+    const descripcion = (input.descripcion ?? '')
+      .trim()
+      .slice(0, BLUEPRINT_LIMITS.DESCRIPCION_MAX);
+
+    const raw = await callSupabaseRpc<{
+      created?: unknown[];
+      skipped_ubicaciones?: unknown[];
+      skippedUbicaciones?: unknown[];
+    }>('warehouse_locators_create_range', {
+      p_token: token,
+      p_rack: input.rack,
+      p_start_bay: startBay,
+      p_end_bay: endBay,
+      p_responsable_fijo: responsable,
+      p_descripcion: descripcion,
+    });
+
+    const createdRows = Array.isArray(raw?.created) ? raw.created : [];
+    const skippedRaw = Array.isArray(raw?.skipped_ubicaciones)
+      ? raw.skipped_ubicaciones
+      : Array.isArray(raw?.skippedUbicaciones)
+        ? raw.skippedUbicaciones
+        : [];
+
+    return {
+      created: createdRows.map((row) => mapSupabaseLocator(row, false)).sort(compareLocators),
+      skippedUbicaciones: skippedRaw.map((u) => String(u)),
+    };
+  }
+
+  async deleteLocatorRange(
+    input: DeleteLocatorRangeInput
+  ): Promise<DeleteLocatorRangeResult> {
+    const { token } = await requireAuthorizedAuth(
+      (r) => getRolePermissions(r).canDeleteLocators,
+      'Solo Admin o Gerente pueden eliminar localizadores.'
+    );
+
+    if (!isValidRackLetter(input.rack)) {
+      throw new Error('Selecciona una letra de rack válida (A–L).');
+    }
+
+    const startBay = Math.trunc(input.startBay);
+    const endBay = Math.trunc(input.endBay);
+    if (
+      !Number.isInteger(startBay) ||
+      !Number.isInteger(endBay) ||
+      startBay < 1 ||
+      endBay > TOTAL_BAYS_PER_RACK ||
+      startBay > endBay
+    ) {
+      throw new Error(`El rango de columnas debe estar entre 01 y ${TOTAL_BAYS_PER_RACK}.`);
+    }
+
+    const raw = await callSupabaseRpc<Record<string, unknown>>(
+      'warehouse_locators_delete_range',
+      {
+        p_token: token,
+        p_rack: input.rack,
+        p_start_bay: startBay,
+        p_end_bay: endBay,
+      }
+    );
+
+    const rawIds = Array.isArray(raw?.deleted_ids)
+      ? raw.deleted_ids
+      : Array.isArray(raw?.deletedIds)
+        ? raw.deletedIds
+        : [];
+    const rawUbs = Array.isArray(raw?.deleted_ubicaciones)
+      ? raw.deleted_ubicaciones
+      : Array.isArray(raw?.deletedUbicaciones)
+        ? raw.deletedUbicaciones
+        : [];
+    const deletedIds = rawIds.map((id) => String(id)).filter(Boolean);
+    const deletedUbicaciones = rawUbs.map((u) => String(u)).filter(Boolean);
+    const deletedCount = Number(
+      raw?.deleted_count ?? raw?.deletedCount ?? Math.max(deletedIds.length, deletedUbicaciones.length)
+    );
+
+    return {
+      deletedCount: Number.isFinite(deletedCount) ? deletedCount : deletedIds.length,
+      deletedIds,
+      deletedUbicaciones,
+    };
+  }
+
+  async assignResponsibleRange(
+    input: AssignResponsibleRangeInput
+  ): Promise<AssignResponsibleRangeResult> {
+    const { token } = await requireAuthorizedAuth(
+      (r) => getRolePermissions(r).canCreateLocators,
+      'Solo Admin o Gerente pueden asignar responsables por rango.'
+    );
+
+    if (!isValidRackLetter(input.rack)) {
+      throw new Error('Selecciona una letra de rack válida (A–L).');
+    }
+
+    const startBay = Math.trunc(input.startBay);
+    const endBay = Math.trunc(input.endBay);
+    if (
+      !Number.isInteger(startBay) ||
+      !Number.isInteger(endBay) ||
+      startBay < 1 ||
+      endBay > TOTAL_BAYS_PER_RACK ||
+      startBay > endBay
+    ) {
+      throw new Error(`El rango de columnas debe estar entre 01 y ${TOTAL_BAYS_PER_RACK}.`);
+    }
+
+    const responsable = input.responsableFijo
+      .trim()
+      .slice(0, BLUEPRINT_LIMITS.RESPONSABLE_MAX);
+    if (responsable.length < BLUEPRINT_LIMITS.RESPONSABLE_MIN) {
+      throw new Error(
+        `El responsable debe tener al menos ${BLUEPRINT_LIMITS.RESPONSABLE_MIN} caracteres.`
+      );
+    }
+
+    const raw = await callSupabaseRpc<Record<string, unknown>>(
+      'warehouse_locators_assign_responsible_range',
+      {
+        p_token: token,
+        p_rack: input.rack,
+        p_start_bay: startBay,
+        p_end_bay: endBay,
+        p_responsable_fijo: responsable,
+        p_create_missing: Boolean(input.createMissing),
+      }
+    );
+
+    const updatedRows = Array.isArray(raw?.updated) ? raw.updated : [];
+    const createdRows = Array.isArray(raw?.created) ? raw.created : [];
+    const skippedRaw = Array.isArray(raw?.skipped_ubicaciones)
+      ? raw.skipped_ubicaciones
+      : Array.isArray(raw?.skippedUbicaciones)
+        ? raw.skippedUbicaciones
+        : [];
+
+    const updated = updatedRows
+      .map((row) => mapSupabaseLocator(row, false))
+      .sort(compareLocators);
+    const created = createdRows
+      .map((row) => mapSupabaseLocator(row, false))
+      .sort(compareLocators);
+
+    const updatedCount = Number(raw?.updated_count ?? raw?.updatedCount ?? updated.length);
+    const createdCount = Number(raw?.created_count ?? raw?.createdCount ?? created.length);
+
+    return {
+      updated,
+      created,
+      updatedCount: Number.isFinite(updatedCount) ? updatedCount : updated.length,
+      createdCount: Number.isFinite(createdCount) ? createdCount : created.length,
+      skippedUbicaciones: skippedRaw.map((u) => String(u)).filter(Boolean),
+    };
+  }
+
+  async assignSkuRange(input: AssignSkuRangeInput): Promise<AssignSkuRangeResult> {
+    const { token } = await requireAuthorizedAuth(
+      (r) => getRolePermissions(r).canCreateLocators,
+      'Solo Admin o Gerente pueden asignar SKU por rango.'
+    );
+
+    if (!isValidRackLetter(input.rack)) {
+      throw new Error('Selecciona una letra de rack válida (A–L).');
+    }
+
+    const startBay = Math.trunc(input.startBay);
+    const endBay = Math.trunc(input.endBay);
+    if (
+      !Number.isInteger(startBay) ||
+      !Number.isInteger(endBay) ||
+      startBay < 1 ||
+      endBay > TOTAL_BAYS_PER_RACK ||
+      startBay > endBay
+    ) {
+      throw new Error(`El rango de columnas debe estar entre 01 y ${TOTAL_BAYS_PER_RACK}.`);
+    }
+
+    const sku = normalizeSku(input.sku).slice(0, BLUEPRINT_LIMITS.SKU_MAX);
+    if (sku.length < BLUEPRINT_LIMITS.SKU_MIN || !SKU_REGEX.test(sku)) {
+      throw new Error('Ingresa un SKU válido (2–40 caracteres, sin espacios).');
+    }
+
+    const cantidadInicial = Math.trunc(input.cantidadInicial);
+    if (
+      !Number.isInteger(cantidadInicial) ||
+      cantidadInicial < BLUEPRINT_LIMITS.CANTIDAD_MIN ||
+      cantidadInicial > BLUEPRINT_LIMITS.CANTIDAD_MAX
+    ) {
+      throw new Error('La cantidad inicial debe ser un entero mayor o igual a 1.');
+    }
+
+    const lote = (input.lote ?? '').trim().slice(0, BLUEPRINT_LIMITS.LOTE_MAX);
+    const caducidad = (input.caducidad ?? '').trim().slice(0, 10);
+    if (caducidad && !isValidCalendarDate(caducidad)) {
+      throw new Error('Usa una fecha de caducidad válida (AAAA-MM-DD).');
+    }
+    const talla = (input.talla ?? '').trim().slice(0, BLUEPRINT_LIMITS.TALLA_MAX);
+    const responsableFijo = (input.responsableFijo ?? '')
+      .trim()
+      .slice(0, BLUEPRINT_LIMITS.RESPONSABLE_MAX);
+    if (
+      responsableFijo.length > 0 &&
+      responsableFijo.length < BLUEPRINT_LIMITS.RESPONSABLE_MIN
+    ) {
+      throw new Error(
+        `El responsable debe tener al menos ${BLUEPRINT_LIMITS.RESPONSABLE_MIN} caracteres.`
+      );
+    }
+    const descripcion = (input.descripcion ?? '')
+      .trim()
+      .slice(0, BLUEPRINT_LIMITS.DESCRIPCION_MAX);
+
+    const raw = await callSupabaseRpc<Record<string, unknown>>(
+      'warehouse_locators_assign_sku_range',
+      {
+        p_token: token,
+        p_rack: input.rack,
+        p_start_bay: startBay,
+        p_end_bay: endBay,
+        p_sku: sku,
+        p_cantidad_inicial: cantidadInicial,
+        p_lote: lote,
+        p_caducidad: caducidad,
+        p_talla: talla,
+        p_responsable_fijo: responsableFijo,
+        p_descripcion: descripcion,
+        p_allow_multi_sku: Boolean(input.allowMultiSku),
+      }
+    );
+
+    const updatedRows = Array.isArray(raw?.updated) ? raw.updated : [];
+    const createdRows = Array.isArray(raw?.created) ? raw.created : [];
+    const skippedRaw = Array.isArray(raw?.skipped_ubicaciones)
+      ? raw.skipped_ubicaciones
+      : Array.isArray(raw?.skippedUbicaciones)
+        ? raw.skippedUbicaciones
+        : [];
+
+    const updated = updatedRows
+      .map((row) => mapSupabaseLocator(row, false))
+      .sort(compareLocators);
+    const created = createdRows
+      .map((row) => mapSupabaseLocator(row, false))
+      .sort(compareLocators);
+
+    const updatedCount = Number(raw?.updated_count ?? raw?.updatedCount ?? updated.length);
+    const createdCount = Number(raw?.created_count ?? raw?.createdCount ?? created.length);
+
+    return {
+      updated,
+      created,
+      updatedCount: Number.isFinite(updatedCount) ? updatedCount : updated.length,
+      createdCount: Number.isFinite(createdCount) ? createdCount : created.length,
+      skippedUbicaciones: skippedRaw.map((u) => String(u)).filter(Boolean),
+    };
   }
 
   async updateLocator(input: UpdateLocatorInput): Promise<Locator> {
@@ -498,7 +1129,7 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
   async deleteLocator(id: string): Promise<void> {
     const { token } = await requireAuthorizedAuth(
       (r) => getRolePermissions(r).canDeleteLocators,
-      'Solo Admin, Gerente o Supervisor pueden eliminar localizadores.'
+      'Solo Admin o Gerente pueden eliminar localizadores.'
     );
     const cleanId = id.trim();
     if (!cleanId) {
@@ -531,13 +1162,15 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
       token = session.token;
     }
 
-    const raw = await callSupabaseRpc<{ locator?: unknown; movements?: unknown[] }>(
-      'warehouse_marbete_get',
-      {
-        p_token: token,
-        p_locator_ref: locatorRef.trim(),
-      }
-    );
+    const raw = await callSupabaseRpc<{
+      locator?: unknown;
+      movements?: unknown[];
+      sibling_locators?: unknown[];
+      siblingLocators?: unknown[];
+    }>('warehouse_marbete_get', {
+      p_token: token,
+      p_locator_ref: locatorRef.trim(),
+    });
 
     if (!raw || !raw.locator) {
       throw new Error('Localizador no encontrado.');
@@ -549,7 +1182,19 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
       .map((m) => mapSupabaseMovement(m, !publicMode))
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
-    return { locator, movements };
+    const rawSiblings = Array.isArray(raw.sibling_locators)
+      ? raw.sibling_locators
+      : Array.isArray(raw.siblingLocators)
+        ? raw.siblingLocators
+        : [];
+    const siblingLocators =
+      rawSiblings.length > 0
+        ? rawSiblings
+            .map((s) => mapSupabaseLocator(s, publicMode))
+            .sort(compareLocators)
+        : [locator];
+
+    return { locator, movements, siblingLocators };
   }
 
   async fetchPublicMarbete(locatorId: string): Promise<MarbeteData> {
@@ -568,12 +1213,20 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
   ): () => void {
     let active = true;
     let resolvedDocId: string | null = null;
+    let resolvedUbicacion: string | null = null;
+    let siblingIds = new Set<string>();
+    let lastRefreshAt = 0;
+    let scheduledTimer: number | null = null;
 
     const refresh = () => {
+      if (!active) return;
+      lastRefreshAt = Date.now();
       void this.loadMarbeteFromSupabase(locatorId, publicMode)
         .then((data) => {
           if (!active) return;
           resolvedDocId = data.locator.id;
+          resolvedUbicacion = data.locator.ubicacion;
+          siblingIds = new Set(data.siblingLocators.map((s) => s.id));
           onData(data);
         })
         .catch((err) => {
@@ -581,6 +1234,18 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
             onError?.(err instanceof Error ? err : new Error(String(err)));
           }
         });
+    };
+
+    // Agrupa en una sola lectura los eventos simultáneos (UPDATE en warehouse_locators + INSERT en warehouse_movements)
+    const scheduleRefresh = (delayMs = 240) => {
+      if (!active) return;
+      if (scheduledTimer !== null) {
+        window.clearTimeout(scheduledTimer);
+      }
+      scheduledTimer = window.setTimeout(() => {
+        scheduledTimer = null;
+        refresh();
+      }, delayMs);
     };
 
     refresh();
@@ -602,8 +1267,19 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
               (payload.old as { id?: string } | null)?.id ??
               ''
           );
-          if (!resolvedDocId || !changedId || changedId === resolvedDocId) {
-            refresh();
+          const changedUbicacion = String(
+            (payload.new as { ubicacion?: string } | null)?.ubicacion ??
+              (payload.old as { ubicacion?: string } | null)?.ubicacion ??
+              ''
+          );
+          if (
+            !resolvedDocId ||
+            !changedId ||
+            changedId === resolvedDocId ||
+            siblingIds.has(changedId) ||
+            (resolvedUbicacion && changedUbicacion === resolvedUbicacion)
+          ) {
+            scheduleRefresh(240);
           }
         }
       )
@@ -620,7 +1296,7 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
             (payload.new as { locator_id?: string } | null)?.locator_id ?? ''
           );
           if (!resolvedDocId || !changedLocId || changedLocId === resolvedDocId) {
-            refresh();
+            scheduleRefresh(240);
           }
         }
       )
@@ -628,7 +1304,9 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
 
     const handleWake = () => {
       if (document.visibilityState === 'visible' && active) {
-        refresh();
+        if (Date.now() - lastRefreshAt >= 15000) {
+          scheduleRefresh(150);
+        }
       }
     };
 
@@ -637,6 +1315,10 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
 
     return () => {
       active = false;
+      if (scheduledTimer !== null) {
+        window.clearTimeout(scheduledTimer);
+        scheduledTimer = null;
+      }
       window.removeEventListener('focus', handleWake);
       document.removeEventListener('visibilitychange', handleWake);
       void supabase.removeChannel(channel);
@@ -701,6 +1383,101 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
     return {
       locator: mapSupabaseLocator(res.locator, false),
       movement: mapSupabaseMovement(res.movement, true),
+    };
+  }
+
+  async getQrFabPosition(): Promise<QrFabPosition | null> {
+    const { token } = await requireSessionAuth();
+    try {
+      const raw = await callSupabaseRpc<{ x?: unknown; y?: unknown } | null>(
+        'warehouse_users_get_qr_fab_position',
+        { p_token: token }
+      );
+      if (!raw || typeof raw !== 'object') return null;
+      const x = Number(raw.x);
+      const y = Number(raw.y);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+      return {
+        x: Math.max(0, Math.min(1, x)),
+        y: Math.max(0, Math.min(1, y)),
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('Could not find the function') || msg.includes('PGRST202')) {
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  async saveQrFabPosition(position: QrFabPosition): Promise<void> {
+    const { token } = await requireSessionAuth();
+    const x = Math.max(0, Math.min(1, Number(position.x.toFixed(4))));
+    const y = Math.max(0, Math.min(1, Number(position.y.toFixed(4))));
+    try {
+      await callSupabaseRpc<unknown>('warehouse_users_save_qr_fab_position', {
+        p_token: token,
+        p_x: x,
+        p_y: y,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('Could not find the function') || msg.includes('PGRST202')) {
+        return;
+      }
+      throw err;
+    }
+  }
+
+  async checkHasResponsibilities(): Promise<boolean> {
+    const { token } = await requireSessionAuth();
+    try {
+      const raw = await callSupabaseRpc<boolean>('warehouse_users_has_responsibilities', {
+        p_token: token,
+      });
+      return Boolean(raw);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('Could not find the function') || msg.includes('PGRST202')) {
+        return false;
+      }
+      return false;
+    }
+  }
+
+  subscribeActivityEvents(
+    onEvent: (event: WarehouseActivityEvent) => void
+  ): () => void {
+    let active = true;
+    const seenIds = new Set<string>();
+    const channelName = `activity-events-${Math.random().toString(36).slice(2, 9)}`;
+
+    const channel = supabase
+      .channel(channelName)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'warehouse_activity_events',
+        },
+        (payload) => {
+          if (!active || !payload.new || typeof payload.new !== 'object') return;
+          const mapped = mapSupabaseActivityEvent(payload.new);
+          if (seenIds.has(mapped.id)) return;
+          seenIds.add(mapped.id);
+          if (seenIds.size > 120) {
+            const first = seenIds.values().next().value;
+            if (first !== undefined) seenIds.delete(first);
+          }
+          onEvent(mapped);
+        }
+      )
+      .subscribe();
+
+    return () => {
+      active = false;
+      void supabase.removeChannel(channel);
     };
   }
 }

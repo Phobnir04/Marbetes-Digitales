@@ -1,20 +1,19 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Check, Copy, Eye, EyeOff, Link2, Lock, LogOut, Plus, Shield, User, UserPlus, Users, X } from 'lucide-react';
+import { Eye, EyeOff, Lock, LogOut, Plus, Shield, User, UserPlus, Users, X } from 'lucide-react';
 import type {
   AssignableRole,
   CreateUserInput,
   UpdateUserInput,
   UserProfile,
 } from '../types/warehouse';
-import { getSharedOrigin } from '../utils/qrUrl';
 import {
   canModifyTargetUser,
   getRoleLabel,
   type RolePermissions,
 } from '../utils/roles';
 import { PWAInstallButton } from './PWAInstallButton';
-import { Accordion, Badge, EmptyState, Switch } from './ui/Primitives';
+import { Badge, EmptyState, Switch } from './ui/Primitives';
 
 interface TeamAndProfileViewProps {
   currentUser: UserProfile;
@@ -23,7 +22,6 @@ interface TeamAndProfileViewProps {
   onCreateUser: (input: CreateUserInput) => Promise<void>;
   onUpdateUser: (uid: string, input: UpdateUserInput) => Promise<void>;
   onSignOut: () => Promise<void>;
-  onNotify?: (type: 'success' | 'error' | 'info', text: string) => void;
 }
 
 export function TeamAndProfileView({
@@ -33,7 +31,6 @@ export function TeamAndProfileView({
   onCreateUser,
   onUpdateUser,
   onSignOut,
-  onNotify,
 }: TeamAndProfileViewProps) {
   const defaultRole: AssignableRole = permissions.assignableRoles[0] ?? 'picker';
 
@@ -45,25 +42,7 @@ export function TeamAndProfileView({
   const [newRole, setNewRole] = useState<AssignableRole>(defaultRole);
   const [formError, setFormError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-
   const [updatingUid, setUpdatingUid] = useState<string | null>(null);
-  const [copiedOrigin, setCopiedOrigin] = useState(false);
-
-  const sharedOrigin = getSharedOrigin();
-  const isDevOrigin =
-    typeof window !== 'undefined' && window.location.origin.includes('://ais-dev-');
-
-  const handleCopySharedOrigin = async () => {
-    if (!sharedOrigin) return;
-    try {
-      await navigator.clipboard.writeText(sharedOrigin);
-      setCopiedOrigin(true);
-      onNotify?.('success', 'Enlace operativo de piso copiado al portapapeles.');
-      window.setTimeout(() => setCopiedOrigin(false), 2000);
-    } catch {
-      onNotify?.('error', 'No se pudo copiar el enlace.');
-    }
-  };
 
   useEffect(() => {
     if (!permissions.assignableRoles.includes(newRole)) {
@@ -79,11 +58,11 @@ export function TeamAndProfileView({
     const cleanName = displayName.trim();
 
     if (!/^[a-z0-9._-]{3,32}$/.test(cleanUsername)) {
-      setFormError('El usuario debe tener 3–32 caracteres (minúsculas, números, . _ -).');
+      setFormError('Usuario: 3–32 caracteres (minúsculas, números, . _ -).');
       return;
     }
     if (cleanName.length < 2) {
-      setFormError('Ingresa el nombre completo del operador.');
+      setFormError('Ingresa el nombre completo.');
       return;
     }
     if (password.length < 4) {
@@ -91,7 +70,7 @@ export function TeamAndProfileView({
       return;
     }
     if (!permissions.assignableRoles.includes(newRole)) {
-      setFormError('Tu rol no tiene permiso para asignar ese perfil.');
+      setFormError('No tienes permiso para asignar ese rol.');
       return;
     }
 
@@ -109,7 +88,7 @@ export function TeamAndProfileView({
       setNewRole(defaultRole);
       setShowCreateForm(false);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'No se pudo agregar el usuario.');
+      setFormError(err instanceof Error ? err.message : 'No se pudo guardar el usuario.');
     } finally {
       setCreating(false);
     }
@@ -133,146 +112,41 @@ export function TeamAndProfileView({
     }
   };
 
-  const operationalAccordionItems = [
-    {
-      id: 'roles',
-      title: 'Matriz de permisos por rol',
-      subtitle: 'Picker, Mesa de Control 1/2, Supervisor y Gerente',
-      content: (
-        <ul className="space-y-1.5 pt-2">
-          <li>
-            <strong className="text-slate-900">Picker:</strong> Escanea QR, consulta saldos y registra descuentos por número de pedido.
-          </li>
-          <li>
-            <strong className="text-slate-900">Mesa de Control 1:</strong> Audita Rack A, imprime QRs, aplica ajustes de saldo y consulta la bitácora global / CSV.
-          </li>
-          <li>
-            <strong className="text-slate-900">Mesa de Control 2:</strong> Mismo alcance que Mesa 1 más alta, edición y duplicación de localizadores.
-          </li>
-          <li>
-            <strong className="text-slate-900">Supervisor / Gerente / Admin:</strong> Control total de Rack A (incluye borrar localizadores); Supervisor gestiona Pickers y Mesa de Control, mientras Gerente/Admin gestionan todos los perfiles.
-          </li>
-        </ul>
-      ),
-    },
-    {
-      id: 'fefo',
-      title: 'Criterios FEFO y prevención de errores (Poka-Yoke)',
-      subtitle: 'Protección contra saldos negativos y lotes caducados',
-      content: (
-        <ul className="space-y-1.5 pt-2">
-          <li>
-            Las ubicaciones con caducidad menor o igual a 30 días se marcan automáticamente para despacho prioritario FEFO.
-          </li>
-          <li>
-            Si un lote está caducado, el sistema bloquea el descuento hasta marcar la confirmación explícita de autorización.
-          </li>
-          <li>
-            Ningún descuento puede superar el saldo actual ni dejar el localizador en números negativos.
-          </li>
-        </ul>
-      ),
-    },
-    {
-      id: 'session',
-      title: 'Continuidad de sesión y cambio seguro de marbete',
-      subtitle: 'Protección contra pérdida de descuentos al escanear otro QR',
-      content: (
-        <p className="pt-2">
-          Tu sesión permanece activa entre escaneos mediante almacenamiento local sincronizado con Supabase. Si escaneas otro localizador mientras consultas uno previo, la app pedirá confirmación y bloqueará el cambio si aún tienes descuentos sin guardar.
-        </p>
-      ),
-    },
-  ];
-
   return (
     <div className="space-y-6 pb-8">
-      <div>
-        <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-          Equipo y Perfil de Almacén
-        </h1>
-        <p className="text-xs sm:text-sm text-slate-500 mt-1">
-          Alcance de tu rol, acceso en handheld y administración de cuentas
-        </p>
-      </div>
+      <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+        {permissions.canManageUsers ? 'Cuenta y equipo' : 'Mi cuenta'}
+      </h1>
 
-      {/* Tarjeta del usuario en sesión */}
-      <div className="bg-white rounded-3xl border border-slate-200/90 p-6 space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5">
-          <div className="flex items-center gap-4 min-w-0">
-            <div className="w-14 h-14 rounded-2xl bg-slate-900 text-white flex items-center justify-center shrink-0">
-              <User className="w-6 h-6" />
-            </div>
-
-            <div className="min-w-0">
-              <div className="flex items-center flex-wrap gap-2">
-                <h2 className="text-lg font-bold text-slate-900 truncate">
-                  {currentUser.displayName}
-                </h2>
-                <Badge tone="info">{getRoleLabel(currentUser.role)}</Badge>
-              </div>
-              <p className="font-mono text-xs sm:text-sm text-slate-500 truncate mt-0.5">
-                @{currentUser.username}
-              </p>
-            </div>
+      {/* Mi cuenta */}
+      <div className="bg-white rounded-3xl border border-slate-200/90 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+        <div className="flex items-center gap-4 min-w-0">
+          <div className="w-14 h-14 rounded-2xl bg-slate-900 text-white flex items-center justify-center shrink-0">
+            <User className="w-6 h-6" />
           </div>
 
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.96 }}
-            onClick={onSignOut}
-            className="min-h-[46px] px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-rose-50 hover:text-rose-700 text-slate-800 text-sm font-semibold flex items-center justify-center gap-2 transition-colors shrink-0 cursor-pointer"
-          >
-            <LogOut className="w-4 h-4" />
-            <span>Cerrar sesión</span>
-          </motion.button>
-        </div>
-
-        <div className="pt-4 border-t border-slate-100">
-          <p className="text-xs font-semibold text-slate-700 mb-2.5">
-            Permisos activos para {getRoleLabel(currentUser.role)}
-          </p>
-          <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {permissions.capabilitiesSummary.map((item) => (
-              <li
-                key={item}
-                className="text-xs text-slate-600 flex items-start gap-2"
-              >
-                <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                <span>{item}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-
-        {sharedOrigin && (
-          <div className="pt-4 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                <Link2 className="w-3.5 h-3.5 text-blue-700 shrink-0" />
-                <span>Enlace operativo de piso (QRs)</span>
-              </p>
-              <p className="font-mono text-xs text-slate-500 truncate mt-0.5">{sharedOrigin}</p>
-              {isDevOrigin && (
-                <p className="text-xs text-amber-700 mt-0.5">
-                  Estás en vista de desarrollo; usa este enlace en piso para conservar sesión al escanear QR.
-                </p>
-              )}
+          <div className="min-w-0">
+            <div className="flex items-center flex-wrap gap-2">
+              <h2 className="text-lg font-bold text-slate-900 truncate">
+                {currentUser.displayName}
+              </h2>
+              <Badge tone="info">{getRoleLabel(currentUser.role)}</Badge>
             </div>
-            <button
-              type="button"
-              onClick={() => void handleCopySharedOrigin()}
-              className="min-h-[40px] px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
-            >
-              {copiedOrigin ? (
-                <Check className="w-4 h-4 text-emerald-600" />
-              ) : (
-                <Copy className="w-4 h-4" />
-              )}
-              <span>{copiedOrigin ? 'Enlace copiado' : 'Copiar enlace'}</span>
-            </button>
+            <p className="font-mono text-xs sm:text-sm text-slate-500 truncate mt-0.5">
+              @{currentUser.username}
+            </p>
           </div>
-        )}
+        </div>
+
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.96 }}
+          onClick={onSignOut}
+          className="min-h-[46px] px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-rose-50 hover:text-rose-700 text-slate-800 text-sm font-semibold flex items-center justify-center gap-2 transition-colors shrink-0 cursor-pointer"
+        >
+          <LogOut className="w-4 h-4" />
+          <span>Cerrar sesión</span>
+        </motion.button>
       </div>
 
       <PWAInstallButton variant="card" />
@@ -281,18 +155,16 @@ export function TeamAndProfileView({
       {permissions.canManageUsers && (
         <div className="bg-white rounded-3xl border border-slate-200/90 p-6 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-start gap-3">
+            <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
                 <Shield className="w-5 h-5" />
               </div>
               <div>
                 <h2 className="text-base sm:text-lg font-bold text-slate-900">
-                  Gestión de usuarios ({teamUsers.length})
+                  Equipo ({teamUsers.length})
                 </h2>
                 <p className="text-xs text-slate-500">
-                  {currentUser.role === 'supervisor'
-                    ? 'Como Supervisor puedes dar de alta y gestionar Pickers y cuentas de Mesa de Control.'
-                    : 'Crea y administra cuentas para Picker, Supervisor, Gerente y Mesa de Control.'}
+                  Altas, roles y accesos de almacén
                 </p>
               </div>
             </div>
@@ -320,7 +192,7 @@ export function TeamAndProfileView({
                 onSubmit={handleCreateSubmit}
                 className="p-4 sm:p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-4"
               >
-                <h3 className="text-sm font-bold text-slate-900">Alta de usuario operativo</h3>
+                <h3 className="text-sm font-bold text-slate-900">Nuevo usuario</h3>
 
                 {formError && (
                   <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium">
@@ -388,7 +260,7 @@ export function TeamAndProfileView({
                   </div>
 
                   <div className="space-y-1.5 sm:col-span-2">
-                    <span className="text-xs font-semibold text-slate-700 block">Rol asignado *</span>
+                    <span className="text-xs font-semibold text-slate-700 block">Rol *</span>
                     <div
                       role="radiogroup"
                       aria-label="Rol del nuevo usuario"
@@ -435,8 +307,8 @@ export function TeamAndProfileView({
           {teamUsers.length === 0 ? (
             <EmptyState
               icon={<Users className="w-6 h-6" />}
-              title="No hay usuarios operativos registrados"
-              description="Agrega el primer operador de almacén usando el botón Nuevo usuario."
+              title="Sin usuarios registrados"
+              description="Toca Nuevo usuario para dar de alta al equipo."
             />
           ) : (
             <div className="divide-y divide-slate-100">
@@ -496,14 +368,6 @@ export function TeamAndProfileView({
           )}
         </div>
       )}
-
-      {/* Guía operativa en Acordeón (Nielsen: Ayuda y documentación) */}
-      <div className="space-y-2.5">
-        <h2 className="text-sm font-bold text-slate-800 px-1">
-          Manual operativo rápido · Rack A
-        </h2>
-        <Accordion items={operationalAccordionItems} defaultOpenId="roles" />
-      </div>
     </div>
   );
 }

@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { ArrowLeft, ArrowRight, Eye, EyeOff, Lock, ShieldCheck, User } from 'lucide-react';
 import type { LoginInput } from '../types/warehouse';
-import { Tooltip } from './ui/Primitives';
 
 interface AuthScreenProps {
   onLogin: (input: LoginInput) => Promise<void>;
@@ -90,23 +89,21 @@ export function AuthScreen({
                 'radial-gradient(circle at 90% 15%, rgba(37,99,235,0.45), transparent 55%)',
             }}
           />
-          <div className="relative z-10 flex items-start justify-between gap-3">
+          <div className="relative z-10 flex items-center justify-between gap-3">
             <div>
               <p className="text-xs font-mono tracking-wide text-blue-300">
-                Rack A · Control de localizadores
+                Racks A–L
               </p>
-              <h1 className="text-2xl font-bold tracking-tight text-balance mt-1">
+              <h1 className="text-2xl font-bold tracking-tight text-balance mt-0.5">
                 Marbete Digital Picking
               </h1>
             </div>
-            <Tooltip
-              align="right"
-              content="Tu sesión permanece activa en el handheld TC26 incluso al escanear etiquetas QR externas."
+            <span
+              aria-hidden="true"
+              className="w-9 h-9 rounded-xl bg-white/10 text-blue-200 flex items-center justify-center shrink-0"
             >
-              <span className="w-9 h-9 rounded-xl bg-white/10 text-blue-200 flex items-center justify-center">
-                <ShieldCheck className="w-4 h-4" />
-              </span>
-            </Tooltip>
+              <ShieldCheck className="w-4 h-4" />
+            </span>
           </div>
         </div>
 
@@ -115,9 +112,6 @@ export function AuthScreen({
             <h2 className="text-xl font-bold text-slate-900 tracking-tight">
               Iniciar sesión
             </h2>
-            <p className="text-sm text-slate-600 mt-1">
-              Ingresa con tu usuario y contraseña de almacén.
-            </p>
           </div>
 
           {visibleError && (

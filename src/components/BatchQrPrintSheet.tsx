@@ -1,19 +1,97 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { QRCodeSVG } from 'qrcode.react';
-import { Printer, QrCode, X } from 'lucide-react';
-import type { Locator } from '../types/warehouse';
-import { buildLocatorQrUrl } from '../utils/qrUrl';
+import { Loader2, Printer, QrCode, X } from 'lucide-react';
+import {
+  RACK_LETTERS,
+  type Locator,
+  type QrLabelFormat,
+  type RackLetter,
+} from '../types/warehouse';
+import {
+  buildUbicacionRange,
+  compareUbicaciones,
+  extractBayNumber,
+  formatUbicacionCode,
+  RACK_FIXED_ROW,
+  TOTAL_BAYS_PER_RACK,
+} from '../utils/validation';
+import { QrLabelCard, QrPrintPageStyle, type QrSizePreset } from './QrLabelCard';
 import { EmptyState, Switch } from './ui/Primitives';
 
 interface BatchQrPrintSheetProps {
   open: boolean;
   locators: Locator[];
+  allLocators?: Locator[];
+  defaultRack?: RackLetter;
+  loadingRack?: boolean;
+  onRackSelected?: (rack: RackLetter) => void;
   onClose: () => void;
 }
 
-export function BatchQrPrintSheet({ open, locators, onClose }: BatchQrPrintSheetProps) {
+type PrintSourceMode = 'range' | 'current';
+
+interface PrintableLabelItem {
+  ubicacion: string;
+  rack: RackLetter;
+}
+
+const FORMAT_OPTIONS: { id: QrLabelFormat; label: string }[] = [
+  { id: 'zebra_15x10', label: 'Zebra 15 × 10 cm' },
+  { id: 'zebra_10x15', label: 'Zebra 10 × 15 cm' },
+  { id: 'sheet_a4', label: 'Hoja estándar' },
+];
+
+export function BatchQrPrintSheet({
+  open,
+  locators,
+  allLocators,
+  defaultRack = 'A',
+  loadingRack = false,
+  onRackSelected,
+  onClose,
+}: BatchQrPrintSheetProps) {
+  const [sourceMode, setSourceMode] = useState<PrintSourceMode>('range');
+  const [rack, setRack] = useState<RackLetter>(defaultRack);
+  const [startBay, setStartBay] = useState(1);
+  const [endBay, setEndBay] = useState(TOTAL_BAYS_PER_RACK);
+  const [format, setFormat] = useState<QrLabelFormat>('zebra_15x10');
+  const [qrSize, setQrSize] = useState<QrSizePreset>('large');
   const [onlyWithStock, setOnlyWithStock] = useState(false);
+  const [includeUnregistered, setIncludeUnregistered] = useState(false);
+
+  const wasOpenRef = useRef(false);
+  const onRackSelectedRef = useRef(onRackSelected);
+  onRackSelectedRef.current = onRackSelected;
+
+  const poolLocators = allLocators ?? locators;
+
+  useEffect(() => {
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
+
+    setRack(defaultRack);
+    onRackSelectedRef.current?.(defaultRack);
+    setSourceMode('range');
+    setOnlyWithStock(false);
+    setIncludeUnregistered(false);
+
+    const bays = (allLocators ?? locators)
+      .filter((l) => l.rack === defaultRack)
+      .map((l) => extractBayNumber(l.ubicacion))
+      .filter((b) => b >= 1 && b <= TOTAL_BAYS_PER_RACK);
+
+    if (bays.length > 0) {
+      setStartBay(Math.min(...bays));
+      setEndBay(Math.max(...bays));
+    } else {
+      setStartBay(1);
+      setEndBay(TOTAL_BAYS_PER_RACK);
+    }
+  }, [open, defaultRack, allLocators, locators]);
 
   useEffect(() => {
     if (!open) return;
@@ -24,15 +102,86 @@ export function BatchQrPrintSheet({ open, locators, onClose }: BatchQrPrintSheet
     return () => document.removeEventListener('keydown', handleEsc);
   }, [open, onClose]);
 
-  const printableLocators = useMemo(() => {
-    if (!onlyWithStock) return locators;
-    return locators.filter((l) => l.saldoActual > 0);
+  const currentViewGroups = useMemo<PrintableLabelItem[]>(() => {
+    const scoped = onlyWithStock ? locators.filter((l) => l.saldoActual > 0) : locators;
+    const map = new Map<string, PrintableLabelItem>();
+    for (const loc of scoped) {
+      if (!map.has(loc.ubicacion)) {
+        map.set(loc.ubicacion, {
+          ubicacion: loc.ubicacion,
+          rack: loc.rack,
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) =>
+      compareUbicaciones(a.ubicacion, b.ubicacion)
+    );
   }, [locators, onlyWithStock]);
+
+  const rangeGroups = useMemo<PrintableLabelItem[]>(() => {
+    if (startBay > endBay) return [];
+    const rangeCodes = buildUbicacionRange(rack, startBay, endBay);
+    const rangeSet = new Set(rangeCodes);
+
+    const byUbicacion = new Map<string, Locator[]>();
+    for (const loc of poolLocators) {
+      if (!rangeSet.has(loc.ubicacion)) continue;
+      const list = byUbicacion.get(loc.ubicacion);
+      if (list) list.push(loc);
+      else byUbicacion.set(loc.ubicacion, [loc]);
+    }
+
+    const result: PrintableLabelItem[] = [];
+    for (const code of rangeCodes) {
+      const items = byUbicacion.get(code) ?? [];
+      if (items.length === 0) {
+        if (includeUnregistered && !onlyWithStock) {
+          result.push({ ubicacion: code, rack });
+        }
+        continue;
+      }
+
+      if (onlyWithStock && !items.some((l) => l.saldoActual > 0)) {
+        continue;
+      }
+
+      result.push({
+        ubicacion: code,
+        rack,
+      });
+    }
+    return result;
+  }, [poolLocators, rack, startBay, endBay, includeUnregistered, onlyWithStock]);
+
+  const printableGroups = sourceMode === 'range' ? rangeGroups : currentViewGroups;
+
+  const handleSelectExistingSpan = (targetRack: RackLetter) => {
+    const bays = poolLocators
+      .filter((l) => l.rack === targetRack)
+      .map((l) => extractBayNumber(l.ubicacion))
+      .filter((b) => b >= 1 && b <= TOTAL_BAYS_PER_RACK);
+    if (bays.length === 0) {
+      setStartBay(1);
+      setEndBay(TOTAL_BAYS_PER_RACK);
+      return;
+    }
+    setStartBay(Math.min(...bays));
+    setEndBay(Math.max(...bays));
+  };
+
+  const formatSummaryLabel =
+    format === 'zebra_15x10'
+      ? 'Zebra 15 × 10 cm'
+      : format === 'zebra_10x15'
+        ? 'Zebra 10 × 15 cm'
+        : 'Hoja Carta/A4';
 
   return (
     <AnimatePresence>
       {open && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center print:static print:inset-auto print:block">
+          <QrPrintPageStyle format={format} />
+
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -55,92 +204,330 @@ export function BatchQrPrintSheet({ open, locators, onClose }: BatchQrPrintSheet
               <div className="w-10 h-1.5 rounded-full bg-slate-300" />
             </div>
 
-            <div className="px-6 py-4 border-b border-slate-200 glass-surface flex flex-wrap items-center justify-between gap-3 print:hidden">
+            {/* Encabezado */}
+            <div className="px-5 sm:px-6 py-4 border-b border-slate-200 glass-surface flex flex-wrap items-center justify-between gap-3 shrink-0 print:hidden">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
                   <QrCode className="w-5 h-5" />
                 </div>
                 <div>
                   <h2 id="batch-qr-title" className="text-lg font-bold text-slate-900">
-                    Impresión por lote · Etiquetas Rack A
+                    Imprimir etiquetas QR
                   </h2>
-                  <p className="text-xs text-slate-500">
-                    {printableLocators.length} etiquetas listas para imprimir en hoja carta/A4
+                  <p className="text-xs text-slate-500 font-mono tabular-nums">
+                    {printableGroups.length}{' '}
+                    {printableGroups.length === 1 ? 'etiqueta' : 'etiquetas'} ·{' '}
+                    {formatSummaryLabel}
                   </p>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-4">
-                <Switch
-                  checked={onlyWithStock}
-                  onChange={setOnlyWithStock}
-                  label="Solo con saldo"
-                />
-
+              <div className="flex items-center gap-2.5">
                 <motion.button
                   type="button"
                   whileTap={{ scale: 0.97 }}
-                  disabled={printableLocators.length === 0}
+                  disabled={printableGroups.length === 0}
                   onClick={() => window.print()}
-                  className="min-h-[44px] px-4 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold flex items-center gap-2 cursor-pointer"
+                  className="min-h-[44px] px-4 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Printer className="w-4 h-4" />
-                  <span>Imprimir ({printableLocators.length})</span>
+                  <span>Imprimir ({printableGroups.length})</span>
                 </motion.button>
 
                 <button
                   type="button"
                   onClick={onClose}
                   aria-label="Cerrar impresión por lote"
-                  className="min-w-[44px] min-h-[44px] rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer"
+                  className="min-w-[44px] min-h-[44px] rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer shrink-0"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
             </div>
 
-            <div className="p-6 overflow-y-auto print:p-0 print:overflow-visible">
-              {printableLocators.length === 0 ? (
+            {/* Panel de configuración de rango y formato Zebra */}
+            <div className="px-5 sm:px-6 py-4 border-b border-slate-200 bg-slate-50/70 space-y-3.5 shrink-0 print:hidden">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                {/* Modo de selección */}
+                <div
+                  role="tablist"
+                  aria-label="Alcance de impresión"
+                  className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-200/70"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={sourceMode === 'range'}
+                    onClick={() => setSourceMode('range')}
+                    className={`min-h-[38px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      sourceMode === 'range'
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Por rango
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={sourceMode === 'current'}
+                    onClick={() => setSourceMode('current')}
+                    className={`min-h-[38px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      sourceMode === 'current'
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Vista actual ({currentViewGroups.length})
+                  </button>
+                </div>
+
+                {/* Tamaño / formato de etiqueta */}
+                <div
+                  role="tablist"
+                  aria-label="Formato de etiqueta"
+                  className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-200/70"
+                >
+                  {FORMAT_OPTIONS.map((opt) => {
+                    const active = format === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setFormat(opt.id)}
+                        className={`min-h-[38px] px-2.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-white text-slate-900 shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Tamaño del código QR */}
+                <div
+                  role="tablist"
+                  aria-label="Tamaño del código QR"
+                  className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-200/70"
+                >
+                  {(
+                    [
+                      { id: 'standard', label: 'QR Normal' },
+                      { id: 'large', label: 'QR Grande' },
+                    ] as const
+                  ).map((sz) => {
+                    const active = qrSize === sz.id;
+                    return (
+                      <button
+                        key={sz.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setQrSize(sz.id)}
+                        className={`min-h-[38px] px-2.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-white text-slate-900 shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {sz.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {sourceMode === 'range' && (
+                <div className="space-y-3 pt-1">
+                  {/* Rack A–L */}
+                  <div className="grid grid-cols-6 sm:grid-cols-12 gap-1.5">
+                    {RACK_LETTERS.map((letter) => {
+                      const active = rack === letter;
+                      return (
+                        <button
+                          key={letter}
+                          type="button"
+                          onClick={() => {
+                            setRack(letter);
+                            onRackSelectedRef.current?.(letter);
+                          }}
+                          className={`min-h-[40px] rounded-xl font-mono text-xs font-bold border transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-blue-700 text-white border-blue-700 shadow-sm'
+                              : 'bg-white text-slate-800 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          {letter}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Desde / Hasta + accesos rápidos */}
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                    <div className="sm:col-span-4 space-y-1">
+                      <label htmlFor="qr-range-start" className="text-xs font-semibold text-slate-600">
+                        Desde (fila {RACK_FIXED_ROW})
+                      </label>
+                      <select
+                        id="qr-range-start"
+                        value={startBay}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          setStartBay(val);
+                          if (val > endBay) setEndBay(val);
+                        }}
+                        className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 bg-white font-mono text-sm font-bold text-slate-900 cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                      >
+                        {Array.from({ length: TOTAL_BAYS_PER_RACK }, (_, i) => {
+                          const b = i + 1;
+                          return (
+                            <option key={b} value={b}>
+                              {formatUbicacionCode(rack, b)}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+
+                    <div className="sm:col-span-4 space-y-1">
+                      <label htmlFor="qr-range-end" className="text-xs font-semibold text-slate-600">
+                        Hasta
+                      </label>
+                      <select
+                        id="qr-range-end"
+                        value={endBay}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          setEndBay(val);
+                          if (val < startBay) setStartBay(val);
+                        }}
+                        className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 bg-white font-mono text-sm font-bold text-slate-900 cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                      >
+                        {Array.from({ length: TOTAL_BAYS_PER_RACK }, (_, i) => {
+                          const b = i + 1;
+                          return (
+                            <option key={b} value={b} disabled={b < startBay}>
+                              {formatUbicacionCode(rack, b)}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+
+                    <div className="sm:col-span-4 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStartBay(1);
+                          setEndBay(TOTAL_BAYS_PER_RACK);
+                        }}
+                        className="flex-1 min-h-[44px] px-3 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-blue-700 whitespace-nowrap cursor-pointer"
+                      >
+                        01–{TOTAL_BAYS_PER_RACK}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectExistingSpan(rack)}
+                        className="flex-1 min-h-[44px] px-3 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-slate-700 whitespace-nowrap cursor-pointer"
+                      >
+                        Existentes
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <div className="flex flex-wrap items-center gap-4">
+                  <Switch
+                    checked={onlyWithStock}
+                    onChange={(next) => {
+                      setOnlyWithStock(next);
+                      if (next) setIncludeUnregistered(false);
+                    }}
+                    label="Solo con saldo"
+                  />
+
+                  {sourceMode === 'range' && (
+                    <Switch
+                      checked={includeUnregistered}
+                      onChange={(next) => {
+                        setIncludeUnregistered(next);
+                        if (next) setOnlyWithStock(false);
+                      }}
+                      label="Incluir columnas aún no creadas"
+                    />
+                  )}
+                </div>
+
+                {loadingRack && sourceMode === 'range' && (
+                  <span className="text-xs font-medium text-blue-700 flex items-center gap-1.5">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Cargando Rack {rack}...</span>
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Vista previa / Salida de impresión */}
+            <div className="flex-1 overflow-y-auto p-5 sm:p-6 print:p-0 print:overflow-visible">
+              {printableGroups.length === 0 ? (
                 <div className="print:hidden">
                   <EmptyState
                     icon={<QrCode className="w-6 h-6" />}
-                    title="No hay etiquetas que coincidan"
-                    description="Todos los localizadores seleccionados están agotados o filtrados."
-                    actionLabel="Incluir agotados"
-                    onAction={() => setOnlyWithStock(false)}
+                    title="Sin etiquetas para imprimir"
+                    description={
+                      sourceMode === 'range'
+                        ? `No hay ubicaciones registradas en ${formatUbicacionCode(rack, startBay)} → ${formatUbicacionCode(rack, endBay)}.`
+                        : 'No hay localizadores con saldo en la vista actual.'
+                    }
+                    actionLabel={
+                      sourceMode === 'range' && !includeUnregistered
+                        ? 'Generar códigos del rango'
+                        : onlyWithStock
+                          ? 'Incluir ubicaciones sin saldo'
+                          : undefined
+                    }
+                    onAction={
+                      sourceMode === 'range' && !includeUnregistered
+                        ? () => {
+                            setOnlyWithStock(false);
+                            setIncludeUnregistered(true);
+                          }
+                        : onlyWithStock
+                          ? () => setOnlyWithStock(false)
+                          : undefined
+                    }
                   />
                 </div>
-              ) : (
+              ) : format === 'sheet_a4' ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-4">
-                  {printableLocators.map((loc) => (
-                    <div
-                      key={loc.id}
-                      className="rounded-2xl border-2 border-slate-900 overflow-hidden bg-white break-inside-avoid"
-                    >
-                      <div className="bg-slate-900 text-white px-4 py-3 text-center">
-                        <p className="text-[11px] font-semibold text-blue-300">
-                          Hoja de Marbete QR · Rack A
-                        </p>
-                        <p className="font-mono text-3xl font-bold tracking-tight mt-0.5">
-                          {loc.ubicacion}
-                        </p>
-                      </div>
-
-                      <div className="p-4 flex flex-col items-center text-center">
-                        <p className="text-xs font-semibold text-slate-700 mb-3">
-                          Escanea para consultar el marbete digital
-                        </p>
-                        <div className="p-2 bg-white rounded-xl border border-slate-200">
-                          <QRCodeSVG
-                            value={buildLocatorQrUrl(loc.id)}
-                            size={196}
-                            level="M"
-                            bgColor="#FFFFFF"
-                            fgColor="#0F172A"
-                          />
-                        </div>
-                      </div>
-                    </div>
+                  {printableGroups.map((group) => (
+                    <QrLabelCard
+                      key={group.ubicacion}
+                      ubicacion={group.ubicacion}
+                      rack={group.rack}
+                      format="sheet_a4"
+                      qrSize={qrSize}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="space-y-4 print:space-y-0">
+                  {printableGroups.map((group) => (
+                    <QrLabelCard
+                      key={group.ubicacion}
+                      ubicacion={group.ubicacion}
+                      rack={group.rack}
+                      format={format}
+                      qrSize={qrSize}
+                    />
                   ))}
                 </div>
               )}

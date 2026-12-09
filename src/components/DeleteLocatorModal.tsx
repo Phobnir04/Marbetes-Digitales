@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { AlertCircle, Loader2, Trash2 } from 'lucide-react';
 import type { Locator } from '../types/warehouse';
+import { isLocatorEmpty } from '../utils/validation';
 
 interface DeleteLocatorModalProps {
   locator: Locator | null;
@@ -28,6 +29,8 @@ export function DeleteLocatorModal({
     document.addEventListener('keydown', handleEsc);
     return () => document.removeEventListener('keydown', handleEsc);
   }, [locator, deleting, onCancel]);
+
+  const isEmpty = locator ? isLocatorEmpty(locator) : false;
 
   return (
     <AnimatePresence>
@@ -60,31 +63,50 @@ export function DeleteLocatorModal({
               </div>
               <div className="min-w-0">
                 <h3 id="delete-locator-title" className="text-base sm:text-lg font-bold text-slate-900">
-                  ¿Borrar localizador {locator.ubicacion}?
+                  {isEmpty
+                    ? `¿Borrar ubicación vacía ${locator.ubicacion}?`
+                    : `¿Borrar ${locator.sku} de ${locator.ubicacion}?`}
                 </h3>
                 <p className="text-xs sm:text-sm text-slate-600 mt-1 leading-relaxed">
-                  Se eliminarán los datos de <strong className="font-mono text-slate-900">{locator.ubicacion}</strong>{' '}
-                  (<span className="font-mono font-semibold text-blue-700">{locator.sku}</span>) y{' '}
-                  <strong className="text-slate-900">{locator.movimientosCount} movimiento(s)</strong>{' '}
-                  registrados. La ubicación quedará libre en Rack A.
+                  {isEmpty ? (
+                    <>
+                      Se eliminará el localizador vacío{' '}
+                      <span className="font-mono font-semibold text-slate-900">
+                        {locator.ubicacion}
+                      </span>
+                      .
+                    </>
+                  ) : (
+                    <>
+                      Se borrarán los datos de{' '}
+                      <span className="font-mono font-semibold text-blue-700">{locator.sku}</span>{' '}
+                      en{' '}
+                      <span className="font-mono font-semibold text-slate-900">
+                        {locator.ubicacion}
+                      </span>{' '}
+                      y sus <strong className="text-slate-900">{locator.movimientosCount} movimientos</strong>.
+                    </>
+                  )}
                 </p>
               </div>
             </div>
 
-            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 grid grid-cols-2 gap-3 text-xs">
-              <div>
-                <p className="text-slate-500">Saldo actual</p>
-                <p className="font-mono text-sm font-bold text-slate-900 tabular-nums mt-0.5">
-                  {locator.saldoActual} pzs
-                </p>
+            {!isEmpty && (
+              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 grid grid-cols-2 gap-3 text-xs">
+                <div>
+                  <p className="text-slate-500">Saldo actual</p>
+                  <p className="font-mono text-sm font-bold text-slate-900 tabular-nums mt-0.5">
+                    {locator.saldoActual} pzs
+                  </p>
+                </div>
+                <div>
+                  <p className="text-slate-500">Responsable fijo</p>
+                  <p className="font-semibold text-slate-900 truncate mt-0.5">
+                    {locator.responsableFijo || 'Sin asignar'}
+                  </p>
+                </div>
               </div>
-              <div>
-                <p className="text-slate-500">Responsable fijo</p>
-                <p className="font-semibold text-slate-900 truncate mt-0.5">
-                  {locator.responsableFijo}
-                </p>
-              </div>
-            </div>
+            )}
 
             {error && (
               <div

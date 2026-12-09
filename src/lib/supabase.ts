@@ -57,10 +57,11 @@ export async function callSupabaseRpc<T>(
       (errBody.code === 'PGRST202' || rawMsg.includes('Could not find the function')) &&
       (fnName.startsWith('warehouse_locators_') ||
         fnName.startsWith('warehouse_marbete_') ||
-        fnName.startsWith('warehouse_movements_'))
+        fnName.startsWith('warehouse_movements_') ||
+        fnName.startsWith('warehouse_summary_'))
     ) {
       throw new Error(
-        'Falta ejecutar el código SQL de Rack A y movimientos en Supabase SQL Editor.'
+        'Falta ejecutar el código SQL actualizado de Racks A–L y movimientos en Supabase SQL Editor.'
       );
     }
 

@@ -40,10 +40,27 @@ export interface UpdateUserInput {
   active?: boolean;
 }
 
+export const RACK_LETTERS = [
+  'A',
+  'B',
+  'C',
+  'D',
+  'E',
+  'F',
+  'G',
+  'H',
+  'I',
+  'J',
+  'K',
+  'L',
+] as const;
+
+export type RackLetter = (typeof RACK_LETTERS)[number];
+
 export interface Locator {
   id: string;
   ubicacion: string;
-  rack: 'A';
+  rack: RackLetter;
   sku: string;
   lote: string;
   caducidad: string;
@@ -69,6 +86,69 @@ export interface CreateLocatorInput {
   cantidadInicial: number;
   responsableFijo: string;
   descripcion?: string;
+}
+
+export interface CreateLocatorRangeInput {
+  rack: RackLetter;
+  startBay: number;
+  endBay: number;
+  responsableFijo?: string;
+  descripcion?: string;
+}
+
+export interface CreateLocatorRangeResult {
+  created: Locator[];
+  skippedUbicaciones: string[];
+}
+
+export interface DeleteLocatorRangeInput {
+  rack: RackLetter;
+  startBay: number;
+  endBay: number;
+}
+
+export interface DeleteLocatorRangeResult {
+  deletedCount: number;
+  deletedIds: string[];
+  deletedUbicaciones: string[];
+}
+
+export interface AssignResponsibleRangeInput {
+  rack: RackLetter;
+  startBay: number;
+  endBay: number;
+  responsableFijo: string;
+  createMissing?: boolean;
+}
+
+export interface AssignResponsibleRangeResult {
+  updated: Locator[];
+  created: Locator[];
+  updatedCount: number;
+  createdCount: number;
+  skippedUbicaciones: string[];
+}
+
+export interface AssignSkuRangeInput {
+  rack: RackLetter;
+  startBay: number;
+  endBay: number;
+  sku: string;
+  cantidadInicial: number;
+  lote?: string;
+  caducidad?: string;
+  talla?: string;
+  responsableFijo?: string;
+  descripcion?: string;
+  allowMultiSku?: boolean;
+}
+
+export interface AssignSkuRangeResult {
+  updated: Locator[];
+  created: Locator[];
+  updatedCount: number;
+  createdCount: number;
+  skippedUbicaciones: string[];
 }
 
 export interface UpdateLocatorInput {
@@ -125,6 +205,7 @@ export type CreateMovementInput =
 export interface MarbeteData {
   locator: Locator;
   movements: LocatorMovement[];
+  siblingLocators: Locator[];
 }
 
 export interface AuditMovementEntry extends LocatorMovement {
@@ -134,10 +215,62 @@ export interface AuditMovementEntry extends LocatorMovement {
   talla: string;
 }
 
-export type ActiveTab = 'resumen' | 'rack' | 'historial' | 'equipo';
+export type ActiveTab = 'resumen' | 'rack' | 'historial' | 'equipo' | 'escanear';
+
+export interface RackSummaryBucket {
+  rack: RackLetter;
+  locations: number;
+  skus: number;
+  empty: number;
+  saldo: number;
+  inicial: number;
+}
+
+export interface WarehouseSummaryData {
+  uniqueLocations: number;
+  skuCount: number;
+  emptyCount: number;
+  totalSaldo: number;
+  totalInicial: number;
+  withStockCount: number;
+  healthyCount: number;
+  soonCount: number;
+  expiredCount: number;
+  depletedCount: number;
+  byRack: RackSummaryBucket[];
+  recent: Locator[];
+}
+
+export interface LocatorRealtimeDelta {
+  eventType: 'INSERT' | 'UPDATE' | 'DELETE';
+  locator?: Locator;
+  deletedId?: string;
+  deletedUbicacion?: string;
+}
 
 export interface SnackbarMessage {
   id: string;
   type: 'success' | 'error' | 'info';
   text: string;
+}
+
+export interface QrFabPosition {
+  x: number;
+  y: number;
+}
+
+export type QrLabelFormat = 'zebra_15x10' | 'zebra_10x15' | 'sheet_a4';
+
+export interface WarehouseActivityEvent {
+  id: string;
+  eventType: string;
+  rack: string;
+  ubicacion: string;
+  sku: string;
+  responsableFijo: string;
+  actorUid: string;
+  actorName: string;
+  summary: string;
+  affectedCount: number;
+  createdAt: string;
 }

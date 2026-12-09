@@ -62,7 +62,7 @@ export function exportRackInventoryCsv(locators: Locator[]): void {
     loc.descripcion,
   ]);
 
-  downloadCsvFile(`rack-a-inventario-${todayStamp()}.csv`, headers, rows);
+  downloadCsvFile(`almacen-inventario-${todayStamp()}.csv`, headers, rows);
 }
 
 export function exportAuditMovementsCsv(entries: AuditMovementEntry[]): void {
@@ -98,5 +98,5 @@ export function exportAuditMovementsCsv(entries: AuditMovementEntry[]): void {
     entry.observaciones,
   ]);
 
-  downloadCsvFile(`rack-a-bitacora-${todayStamp()}.csv`, headers, rows);
+  downloadCsvFile(`almacen-bitacora-${todayStamp()}.csv`, headers, rows);
 }
