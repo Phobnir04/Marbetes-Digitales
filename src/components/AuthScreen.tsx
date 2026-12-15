@@ -393,7 +393,7 @@ export function AuthScreen({
             <div className="flex items-center justify-between gap-3 text-xs text-slate-400">
               <span>Marbete Digital Picking</span>
               <span className="font-mono font-medium text-slate-500 tabular-nums">
-                Versión v1.3
+                Versión v1.4
               </span>
             </div>
 

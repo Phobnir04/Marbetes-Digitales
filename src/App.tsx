@@ -1333,14 +1333,6 @@ function WarehouseWorkspace() {
           />
         </div>
 
-        {isApkMode && userProfile && !hasBlockingOverlay && !qrLocator && (
-          <FloatingQrFab
-            position={qrFabPosition}
-            onPositionChange={handleQrFabPositionChange}
-            onScan={() => setScannerOpen(true)}
-          />
-        )}
-
         {userProfile && (
           <LocatorFormSheet
             open={formOpen}

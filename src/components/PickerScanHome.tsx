@@ -52,17 +52,8 @@ export function PickerScanHome({
             </p>
           </div>
 
-          <div className="shrink-0">
-            {hideScannerButton ? (
-              <button
-                type="button"
-                onClick={onOpenScanner}
-                className="w-full sm:w-auto min-h-[52px] px-5 py-3 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-sm font-semibold flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
-              >
-                <QrCode className="w-5 h-5 text-blue-300 shrink-0" />
-                <span>Toca el botón flotante o pulsa aquí</span>
-              </button>
-            ) : (
+          {!hideScannerButton && (
+            <div className="shrink-0">
               <motion.button
                 type="button"
                 whileTap={{ scale: 0.96 }}
@@ -72,8 +63,8 @@ export function PickerScanHome({
                 <ScanLine className="w-5 h-5" />
                 <span>Escanear QR</span>
               </motion.button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </motion.div>
 
