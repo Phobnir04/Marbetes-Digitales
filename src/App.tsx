@@ -1410,6 +1410,8 @@ function WarehouseWorkspace() {
       <AuthScreen
         onLogin={handleLogin}
         error={authError}
+        isApkMode={isApkMode}
+        onFetchPickers={() => warehouseRepository.fetchPickerLoginOptions()}
         onBackToMarbete={
           activeMarbeteId ? () => setShowLoginForMarbete(false) : undefined
         }
@@ -1517,7 +1519,7 @@ function WarehouseWorkspace() {
                 {(close) => (
                   <div className="space-y-3">
                     <div className="pb-2.5 border-b border-slate-100">
-                      <p className="text-sm font-bold text-slate-900 truncate">
+                      <p className="text-sm font-bold text-slate-900 break-words">
                         {userProfile.displayName}
                       </p>
                       <p className="text-xs text-blue-700 font-semibold">{headerRoleText}</p>
@@ -1541,14 +1543,16 @@ function WarehouseWorkspace() {
         </header>
 
         {/* Encabezado Móvil */}
-        <header className="md:hidden px-4 pt-3.5 pb-2 flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <span className="text-base font-display font-bold tracking-tight text-slate-900 block truncate">
+        <header className="md:hidden px-4 pt-3.5 pb-2 flex items-center justify-between gap-2.5">
+          <div className="min-w-0 flex-1">
+            <span className="text-sm sm:text-base font-display font-bold tracking-tight text-slate-900 block leading-tight">
               Marbete Digital Picking
             </span>
-            <span className="text-xs font-semibold text-blue-700 block truncate">
-              {headerRoleText} · @{userProfile.username}
-            </span>
+            <div className="flex flex-wrap items-center gap-x-1.5 text-xs font-semibold text-blue-700 leading-snug mt-0.5">
+              <span>{headerRoleText}</span>
+              <span aria-hidden="true">·</span>
+              <span className="break-all">@{userProfile.username}</span>
+            </div>
           </div>
 
           {!isApkMode && (
@@ -1650,6 +1654,11 @@ function WarehouseWorkspace() {
                   onCreateUser={handleCreateUser}
                   onUpdateUser={handleUpdateUser}
                   onSignOut={handleSignOut}
+                  onFetchUsageMetrics={
+                    userProfile.role === 'admin'
+                      ? () => warehouseRepository.fetchSupabaseUsageMetrics()
+                      : undefined
+                  }
                 />
               )}
             </motion.div>

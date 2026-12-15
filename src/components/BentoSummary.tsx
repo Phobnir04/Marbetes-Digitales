@@ -357,22 +357,22 @@ export function BentoSummary({
                         <span className="text-slate-300" aria-hidden="true">
                           /
                         </span>
-                        <span className="font-mono text-sm font-semibold text-blue-700 truncate">
+                        <span className="font-mono text-sm font-semibold text-blue-700 break-all">
                           {loc.sku}
                         </span>
                         {loc.saldoActual === 0 && <Badge tone="danger">Agotado</Badge>}
                         {exp.status === 'expired' && <Badge tone="danger">{exp.label}</Badge>}
                         {exp.status === 'soon' && <Badge tone="warning">{exp.label}</Badge>}
                       </div>
-                      <p className="text-xs text-slate-500 mt-0.5 truncate">
-                        {[
-                          loc.lote ? `Lote ${loc.lote}` : '',
-                          loc.talla ? `Talla ${loc.talla}` : '',
-                          loc.responsableFijo,
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500 mt-1">
+                        {loc.lote && <span>Lote {loc.lote}</span>}
+                        {loc.talla && <span>Talla {loc.talla}</span>}
+                        {loc.responsableFijo && (
+                          <span className="text-slate-600 font-medium break-words">
+                            Resp. {loc.responsableFijo}
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">

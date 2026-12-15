@@ -27,6 +27,11 @@ export interface LoginInput {
   password: string;
 }
 
+export interface PickerLoginOption {
+  username: string;
+  displayName: string;
+}
+
 export interface CreateUserInput {
   username: string;
   password: string;
@@ -273,4 +278,27 @@ export interface WarehouseActivityEvent {
   summary: string;
   affectedCount: number;
   createdAt: string;
+}
+
+export interface SupabaseUsageMetrics {
+  monthKey: string;
+  dbSizeBytes: number;
+  dbLimitBytes: number;
+  rpcRequests: number;
+  readRequests: number;
+  writeRequests: number;
+  estimatedEgressBytes: number;
+  egressLimitBytes: number;
+  realtimeEvents: number;
+  realtimeLimitEvents: number;
+  monthlyMovements: number;
+  monthlyActivityEvents: number;
+  monthlySessions: number;
+  totalLocators: number;
+  totalUsers: number;
+  pgTableReads: number;
+  pgTableWrites: number;
+  pgStatsResetAt: string | null;
+  usageUpdatedAt: string | null;
+  collectedAt: string;
 }

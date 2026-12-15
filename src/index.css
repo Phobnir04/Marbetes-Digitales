@@ -179,4 +179,16 @@ input[type="range"].warehouse-slider::-moz-range-thumb {
     page-break-after: auto !important;
     break-after: auto !important;
   }
+
+  .zebra-10x15-qr-box {
+    width: var(--qr-mm, 82mm) !important;
+    height: var(--qr-mm, 82mm) !important;
+    max-width: 98.5mm !important;
+    max-height: 98.5mm !important;
+  }
+}
+
+.zebra-10x15-qr-box {
+  width: var(--qr-pct, 82%);
+  max-width: 100%;
 }

@@ -4,6 +4,7 @@ import { Eye, EyeOff, Lock, LogOut, Plus, Shield, User, UserPlus, Users, X } fro
 import type {
   AssignableRole,
   CreateUserInput,
+  SupabaseUsageMetrics,
   UpdateUserInput,
   UserProfile,
 } from '../types/warehouse';
@@ -13,6 +14,7 @@ import {
   type RolePermissions,
 } from '../utils/roles';
 import { PWAInstallButton } from './PWAInstallButton';
+import { SupabaseUsageGaugeCard } from './SupabaseUsageGaugeCard';
 import { Badge, EmptyState, Switch } from './ui/Primitives';
 
 interface TeamAndProfileViewProps {
@@ -22,6 +24,7 @@ interface TeamAndProfileViewProps {
   onCreateUser: (input: CreateUserInput) => Promise<void>;
   onUpdateUser: (uid: string, input: UpdateUserInput) => Promise<void>;
   onSignOut: () => Promise<void>;
+  onFetchUsageMetrics?: () => Promise<SupabaseUsageMetrics>;
 }
 
 export function TeamAndProfileView({
@@ -31,6 +34,7 @@ export function TeamAndProfileView({
   onCreateUser,
   onUpdateUser,
   onSignOut,
+  onFetchUsageMetrics,
 }: TeamAndProfileViewProps) {
   const defaultRole: AssignableRole = permissions.assignableRoles[0] ?? 'picker';
 
@@ -127,12 +131,12 @@ export function TeamAndProfileView({
 
           <div className="min-w-0">
             <div className="flex items-center flex-wrap gap-2">
-              <h2 className="text-lg font-bold text-slate-900 truncate">
+              <h2 className="text-lg font-bold text-slate-900 break-words">
                 {currentUser.displayName}
               </h2>
               <Badge tone="info">{getRoleLabel(currentUser.role)}</Badge>
             </div>
-            <p className="font-mono text-xs sm:text-sm text-slate-500 truncate mt-0.5">
+            <p className="font-mono text-xs sm:text-sm text-slate-500 break-all mt-0.5">
               @{currentUser.username}
             </p>
           </div>
@@ -324,13 +328,13 @@ export function TeamAndProfileView({
                   >
                     <div className="min-w-0">
                       <div className="flex items-center flex-wrap gap-2">
-                        <p className="text-sm font-semibold text-slate-900 truncate">
+                        <p className="text-sm font-semibold text-slate-900 break-words">
                           {member.displayName}
                         </p>
                         {isSelf && <Badge tone="info">Tú</Badge>}
                         {!member.active && <Badge tone="danger">Inactivo</Badge>}
                       </div>
-                      <p className="font-mono text-xs text-slate-500 truncate mt-0.5">
+                      <p className="font-mono text-xs text-slate-500 break-words mt-0.5">
                         @{member.username} · {getRoleLabel(member.role)}
                       </p>
                     </div>
@@ -367,6 +371,9 @@ export function TeamAndProfileView({
             </div>
           )}
         </div>
+      )}
+      {currentUser.role === 'admin' && onFetchUsageMetrics && (
+        <SupabaseUsageGaugeCard onLoadMetrics={onFetchUsageMetrics} />
       )}
     </div>
   );

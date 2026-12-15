@@ -110,13 +110,17 @@ export function ActivityNotificationHost({
               </div>
 
               <div className="min-w-0 flex-1">
-                <p className="text-xs sm:text-sm font-semibold text-slate-900 leading-snug line-clamp-2">
+                <p className="text-xs sm:text-sm font-semibold text-slate-900 leading-snug break-words">
                   {event.summary}
                 </p>
                 {metaParts.length > 0 && (
-                  <p className="text-[11px] text-slate-500 mt-0.5 truncate tabular-nums">
-                    {metaParts.join(' · ')}
-                  </p>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                    {metaParts.map((part) => (
+                      <span key={part} className="break-words">
+                        {part}
+                      </span>
+                    ))}
+                  </div>
                 )}
               </div>
 

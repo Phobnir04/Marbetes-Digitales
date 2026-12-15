@@ -77,7 +77,7 @@ export function LocatorSwitchModal({
                 </div>
                 <h2
                   id="switch-locator-title"
-                  className="text-base sm:text-lg font-bold text-slate-900 truncate"
+                  className="text-base sm:text-lg font-bold text-slate-900 leading-snug break-words"
                 >
                   {isBlocked
                     ? `Cambios sin guardar en ${state.currentLabel}`
@@ -99,16 +99,16 @@ export function LocatorSwitchModal({
               <div className="flex items-center justify-between gap-2 px-4 py-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs sm:text-sm">
                 <div className="min-w-0">
                   <span className="text-slate-500 block text-[11px]">Actual</span>
-                  <span className="font-mono font-bold text-slate-900 truncate block">
+                  <span className="font-mono font-bold text-slate-900 break-all block">
                     {state.currentLabel}
                   </span>
                 </div>
-                <span aria-hidden="true" className="text-slate-400 font-mono">
+                <span aria-hidden="true" className="text-slate-400 font-mono shrink-0">
                   →
                 </span>
                 <div className="min-w-0 text-right">
                   <span className="text-slate-500 block text-[11px]">Siguiente</span>
-                  <span className="font-mono font-bold text-blue-700 truncate block">
+                  <span className="font-mono font-bold text-blue-700 break-all block">
                     {state.targetLabel}
                   </span>
                 </div>
@@ -146,7 +146,7 @@ export function LocatorSwitchModal({
                   type="button"
                   whileTap={{ scale: 0.98 }}
                   onClick={() => onConfirmSwitch(state.targetId)}
-                  className={`min-h-[48px] px-4 rounded-xl text-white text-sm font-semibold whitespace-nowrap truncate cursor-pointer ${
+                  className={`min-h-[48px] px-4 rounded-xl text-white text-sm font-semibold leading-snug text-center cursor-pointer ${
                     isBlocked
                       ? 'bg-amber-600 hover:bg-amber-700'
                       : 'bg-blue-700 hover:bg-blue-800'

@@ -53,11 +53,16 @@ export function LocatorCard({ ubicacion, items, onOpenMarbete, index }: LocatorC
               </span>
             </div>
 
-            <p className="text-xs text-slate-500 truncate">
-              {[locator.descripcion, locator.responsableFijo || 'Pendiente de llenar']
-                .filter(Boolean)
-                .join(' · ')}
-            </p>
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-slate-500 leading-relaxed">
+              {locator.descripcion && (
+                <span className="text-slate-600 break-words">{locator.descripcion}</span>
+              )}
+              <span className="break-words">
+                {locator.responsableFijo
+                  ? `Resp. ${locator.responsableFijo}`
+                  : 'Pendiente de llenar'}
+              </span>
+            </div>
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
@@ -100,7 +105,7 @@ export function LocatorCard({ ubicacion, items, onOpenMarbete, index }: LocatorC
             <span className="text-slate-300" aria-hidden="true">
               /
             </span>
-            <span className="font-mono text-sm sm:text-base font-semibold text-blue-700 truncate">
+            <span className="font-mono text-sm sm:text-base font-semibold text-blue-700 break-all">
               {locator.sku}
             </span>
 
@@ -110,14 +115,25 @@ export function LocatorCard({ ubicacion, items, onOpenMarbete, index }: LocatorC
           </div>
 
           {locator.descripcion && (
-            <p className="text-xs sm:text-sm text-slate-600 line-clamp-1">
+            <p className="text-xs sm:text-sm text-slate-600 leading-snug break-words">
               {locator.descripcion}
             </p>
           )}
 
-          <p className="text-xs text-slate-500 truncate">
-            {[...metaParts, locator.responsableFijo].filter(Boolean).join(' · ')}
-          </p>
+          {(metaParts.length > 0 || locator.responsableFijo) && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500 leading-relaxed">
+              {metaParts.map((part) => (
+                <span key={part} className="break-words">
+                  {part}
+                </span>
+              ))}
+              {locator.responsableFijo && (
+                <span className="text-slate-600 font-medium break-words">
+                  Resp. {locator.responsableFijo}
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0">
@@ -187,8 +203,8 @@ export function LocatorCard({ ubicacion, items, onOpenMarbete, index }: LocatorC
             </span>
           </div>
           {uniqueResponsables.length > 0 && (
-            <p className="text-xs text-slate-500 truncate mt-0.5">
-              {uniqueResponsables.join(' · ')}
+            <p className="text-xs text-slate-500 leading-relaxed break-words mt-0.5">
+              Resp. {uniqueResponsables.join(' · ')}
             </p>
           )}
         </div>
@@ -222,17 +238,24 @@ export function LocatorCard({ ubicacion, items, onOpenMarbete, index }: LocatorC
             >
               <div className="min-w-0 flex-1">
                 <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5">
-                  <span className="font-mono text-sm sm:text-base font-semibold text-blue-700 group-hover:underline truncate">
+                  <span className="font-mono text-sm sm:text-base font-semibold text-blue-700 group-hover:underline break-all">
                     {locator.sku}
                   </span>
                   {isDepleted && <Badge tone="danger">Agotado</Badge>}
                   {exp.status === 'expired' && <Badge tone="danger">{exp.label}</Badge>}
                   {exp.status === 'soon' && <Badge tone="warning">{exp.label}</Badge>}
                 </div>
-                {(locator.descripcion || metaParts.length > 0) && (
-                  <p className="text-xs text-slate-500 truncate mt-0.5">
-                    {[locator.descripcion, ...metaParts].filter(Boolean).join(' · ')}
+                {locator.descripcion && (
+                  <p className="text-xs text-slate-600 leading-snug break-words mt-0.5">
+                    {locator.descripcion}
                   </p>
+                )}
+                {metaParts.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-slate-500 mt-0.5">
+                    {metaParts.map((part) => (
+                      <span key={part}>{part}</span>
+                    ))}
+                  </div>
                 )}
               </div>
 

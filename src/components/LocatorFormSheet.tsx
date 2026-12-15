@@ -520,7 +520,7 @@ export function LocatorFormSheet({
 
             <div className="px-5 sm:px-7 py-4 border-b border-slate-200/80 glass-surface flex items-center justify-between gap-4 shrink-0">
               <div className="min-w-0">
-                <h2 id="locator-sheet-title" className="text-lg sm:text-xl font-bold text-slate-900 truncate">
+                <h2 id="locator-sheet-title" className="text-lg sm:text-xl font-bold text-slate-900 leading-snug break-words">
                   {isFillingEmpty
                     ? `Llenar ${editingLocator?.ubicacion}`
                     : isEditing

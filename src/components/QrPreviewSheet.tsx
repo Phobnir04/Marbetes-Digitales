@@ -1,8 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { QRCodeCanvas } from 'qrcode.react';
-import { Check, Copy, Download, Printer, X } from 'lucide-react';
+import { Check, Copy, Download, ExternalLink, FileDown, Printer, X } from 'lucide-react';
 import type { Locator, QrLabelFormat } from '../types/warehouse';
+import { triggerNativePrint } from '../utils/printHelper';
+import {
+  clampQr10x15Cm,
+  DEFAULT_QR_10X15_CM,
+  getRackPositionLabel,
+  MAX_QR_10X15_CM,
+  MIN_QR_10X15_CM,
+} from '../utils/qrLabelHelpers';
+import { exportQrLabelsPdf } from '../utils/qrPdfExport';
 import { buildLocatorQrUrl } from '../utils/qrUrl';
 import { QrLabelCard, QrPrintPageStyle, type QrSizePreset } from './QrLabelCard';
 
@@ -22,11 +31,14 @@ export function QrPreviewSheet({ locator, onClose, onNotify }: QrPreviewSheetPro
   const [copied, setCopied] = useState(false);
   const [format, setFormat] = useState<QrLabelFormat>('zebra_15x10');
   const [qrSize, setQrSize] = useState<QrSizePreset>('large');
+  const [qrWidthCm, setQrWidthCm] = useState<number>(DEFAULT_QR_10X15_CM);
+  const [printBlockedBanner, setPrintBlockedBanner] = useState(false);
   const hiddenCanvasRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!locator) return;
     setCopied(false);
+    setPrintBlockedBanner(false);
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -69,32 +81,22 @@ export function QrPreviewSheet({ locator, onClose, onNotify }: QrPreviewSheetPro
       ctx.lineWidth = 10;
       ctx.strokeRect(24, 24, 1724, 1133);
 
-      // Divisor central vertical
-      ctx.beginPath();
-      ctx.moveTo(886, 24);
-      ctx.lineTo(886, 1157);
-      ctx.stroke();
-
-      // Bloque negro superior izquierdo: Marbete QR
+      // Encabezado negro superior compacto
       ctx.fillStyle = '#000000';
-      ctx.fillRect(80, 92, 420, 96);
+      ctx.fillRect(24, 24, 1724, 250);
+
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = '700 44px sans-serif';
-      ctx.textAlign = 'left';
-      ctx.fillText('MARBETE QR', 110, 155);
+      ctx.textAlign = 'center';
+      ctx.font = '700 38px sans-serif';
+      ctx.fillText(`MARBETE QR · RACK ${locator.rack}`, 886, 92);
 
-      // Rack y localizador en parte inferior izquierda
-      ctx.fillStyle = '#000000';
-      ctx.font = '700 62px sans-serif';
-      ctx.fillText(`Rack ${locator.rack}`, 80, 820);
+      ctx.font = '800 144px monospace';
+      ctx.fillText(locator.ubicacion, 886, 228);
 
-      ctx.font = '800 194px monospace';
-      ctx.fillText(locator.ubicacion, 80, 1045);
-
-      // QR derecha
-      const drawSize = qrSize === 'large' ? 890 : 730;
-      const drawX = 886 + Math.round((862 - drawSize) / 2);
-      const drawY = Math.round((1181 - drawSize) / 2);
+      // QR centrado debajo con espacio recortado
+      const drawSize = qrSize === 'large' ? 803 : 638;
+      const drawX = Math.round((1772 - drawSize) / 2);
+      const drawY = 274 + Math.round((883 - drawSize) / 2);
       ctx.drawImage(qrCanvas, drawX, drawY, drawSize, drawSize);
     } else if (format === 'zebra_10x15') {
       // 10 cm × 15 cm a 300 DPI = 1181 × 1772 px
@@ -108,20 +110,44 @@ export function QrPreviewSheet({ locator, onClose, onNotify }: QrPreviewSheetPro
       ctx.lineWidth = 10;
       ctx.strokeRect(24, 24, 1133, 1724);
 
+      // Encabezado negro superior: Marbete QR + localizador
       ctx.fillStyle = '#000000';
-      ctx.fillRect(24, 24, 1133, 360);
+      ctx.fillRect(24, 24, 1133, 285);
 
       ctx.fillStyle = '#FFFFFF';
       ctx.textAlign = 'center';
       ctx.font = '700 44px sans-serif';
-      ctx.fillText(`MARBETE QR · RACK ${locator.rack}`, 590, 120);
+      ctx.fillText('Marbete QR', 590, 102);
 
-      ctx.font = '800 190px monospace';
-      ctx.fillText(locator.ubicacion, 590, 310);
+      ctx.font = '800 170px monospace';
+      ctx.fillText(locator.ubicacion, 590, 260);
 
-      const drawSize = qrSize === 'large' ? 920 : 760;
+      // Pie inferior con Rack y Frente/Fondo
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.moveTo(24, 1520);
+      ctx.lineTo(1157, 1520);
+      ctx.stroke();
+
+      const positionLabel = getRackPositionLabel(locator.rack);
+      ctx.fillStyle = '#000000';
+      ctx.textAlign = 'center';
+      if (positionLabel) {
+        ctx.font = '800 72px sans-serif';
+        ctx.fillText(`Rack ${locator.rack}`, 590, 1615);
+        ctx.font = '700 50px sans-serif';
+        ctx.fillText(positionLabel.toUpperCase(), 590, 1695);
+      } else {
+        ctx.font = '800 78px sans-serif';
+        ctx.fillText(`Rack ${locator.rack}`, 590, 1658);
+      }
+
+      // QR ajustable hasta el borde del marbete (10 cm)
+      const clampedCm = clampQr10x15Cm(qrWidthCm);
+      const drawSize = Math.min(1122, Math.round(clampedCm * 10 * 11.811));
       const drawX = Math.round((1181 - drawSize) / 2);
-      const drawY = 384 + Math.round((1364 - drawSize) / 2);
+      const drawY = 309 + Math.round((1211 - drawSize) / 2);
       ctx.drawImage(qrCanvas, drawX, drawY, drawSize, drawSize);
     } else {
       labelCanvas.width = 680;
@@ -159,6 +185,27 @@ export function QrPreviewSheet({ locator, onClose, onNotify }: QrPreviewSheetPro
     a.download = `marbete-qr-${locator.ubicacion}-${format}.png`;
     a.click();
     onNotify(`Etiqueta descargada (${locator.ubicacion})`);
+  };
+
+  const handleDownloadPdf = () => {
+    if (!locator) return;
+    exportQrLabelsPdf(
+      [{ ubicacion: locator.ubicacion, rack: locator.rack }],
+      format,
+      qrSize,
+      `marbete-qr-${locator.ubicacion}-${format}`,
+      qrWidthCm
+    );
+    onNotify(`PDF Zebra descargado (${locator.ubicacion})`);
+  };
+
+  const handlePrintClick = () => {
+    const opened = triggerNativePrint();
+    if (!opened) {
+      setPrintBlockedBanner(true);
+    } else {
+      setPrintBlockedBanner(false);
+    }
   };
 
   return (
@@ -237,36 +284,71 @@ export function QrPreviewSheet({ locator, onClose, onNotify }: QrPreviewSheetPro
                   })}
                 </div>
 
-                <div
-                  role="tablist"
-                  aria-label="Tamaño del código QR"
-                  className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 shrink-0"
-                >
-                  {(
-                    [
-                      { id: 'standard', label: 'QR Normal' },
-                      { id: 'large', label: 'QR Grande' },
-                    ] as const
-                  ).map((sz) => {
-                    const active = qrSize === sz.id;
-                    return (
-                      <button
-                        key={sz.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        onClick={() => setQrSize(sz.id)}
-                        className={`min-h-[38px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-white text-slate-900 shadow-sm'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        {sz.label}
-                      </button>
-                    );
-                  })}
-                </div>
+                {format === 'zebra_10x15' ? (
+                  <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-slate-100 min-h-[44px] flex-1 sm:flex-initial">
+                    <label
+                      htmlFor="qr-preview-width-slider"
+                      className="text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0"
+                    >
+                      Ancho QR
+                    </label>
+                    <input
+                      id="qr-preview-width-slider"
+                      type="range"
+                      min={MIN_QR_10X15_CM}
+                      max={MAX_QR_10X15_CM}
+                      step={0.2}
+                      value={qrWidthCm}
+                      onChange={(e) => setQrWidthCm(clampQr10x15Cm(Number(e.target.value)))}
+                      className="warehouse-slider w-24 sm:w-28 cursor-pointer"
+                    />
+                    <span className="font-mono text-xs font-bold text-blue-700 tabular-nums whitespace-nowrap shrink-0 min-w-[46px] text-right">
+                      {qrWidthCm.toFixed(1)} cm
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setQrWidthCm(MAX_QR_10X15_CM)}
+                      className={`min-h-[28px] px-2 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                        qrWidthCm >= MAX_QR_10X15_CM
+                          ? 'bg-blue-700 text-white'
+                          : 'bg-white text-slate-700 hover:bg-slate-200 border border-slate-200'
+                      }`}
+                    >
+                      Máx
+                    </button>
+                  </div>
+                ) : (
+                  <div
+                    role="tablist"
+                    aria-label="Tamaño del código QR"
+                    className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 shrink-0"
+                  >
+                    {(
+                      [
+                        { id: 'standard', label: 'QR Normal' },
+                        { id: 'large', label: 'QR Grande' },
+                      ] as const
+                    ).map((sz) => {
+                      const active = qrSize === sz.id;
+                      return (
+                        <button
+                          key={sz.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setQrSize(sz.id)}
+                          className={`min-h-[38px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-white text-slate-900 shadow-sm'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {sz.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               <div className="print:m-0">
@@ -275,6 +357,7 @@ export function QrPreviewSheet({ locator, onClose, onNotify }: QrPreviewSheetPro
                   rack={locator.rack}
                   format={format}
                   qrSize={qrSize}
+                  qrWidthCm={qrWidthCm}
                 />
               </div>
 
@@ -288,24 +371,60 @@ export function QrPreviewSheet({ locator, onClose, onNotify }: QrPreviewSheetPro
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3 print:hidden">
+              {printBlockedBanner && (
+                <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 space-y-2.5 print:hidden">
+                  <p className="text-xs text-amber-950 font-medium leading-snug">
+                    La vista previa dentro de AI Studio bloquea el cuadro de impresión del navegador. Descarga el PDF listo para Zebra o abre la app en una pestaña aparte.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleDownloadPdf}
+                      className="min-h-[36px] px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <FileDown className="w-3.5 h-3.5" />
+                      <span>Descargar PDF</span>
+                    </button>
+                    <a
+                      href={typeof window !== 'undefined' ? window.location.href : './'}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[36px] px-3 rounded-lg bg-white border border-amber-300 hover:bg-amber-100 text-amber-950 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Abrir en pestaña nueva</span>
+                    </a>
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-3 gap-2.5 print:hidden">
                 <motion.button
                   type="button"
                   whileTap={{ scale: 0.97 }}
                   onClick={handleDownloadLabelPng}
-                  className="min-h-[50px] px-4 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                  className="min-h-[48px] px-3 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
-                  <Download className="w-4 h-4" />
-                  <span>Descargar PNG</span>
+                  <Download className="w-4 h-4 shrink-0" />
+                  <span>PNG</span>
                 </motion.button>
                 <motion.button
                   type="button"
                   whileTap={{ scale: 0.97 }}
-                  onClick={() => window.print()}
-                  className="min-h-[50px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                  onClick={handleDownloadPdf}
+                  className="min-h-[48px] px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
-                  <Printer className="w-4 h-4" />
-                  <span>Imprimir Zebra</span>
+                  <FileDown className="w-4 h-4 shrink-0" />
+                  <span>PDF</span>
+                </motion.button>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.97 }}
+                  onClick={handlePrintClick}
+                  className="min-h-[48px] px-3 rounded-xl bg-slate-950 hover:bg-slate-900 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <Printer className="w-4 h-4 shrink-0" />
+                  <span>Imprimir</span>
                 </motion.button>
               </div>
 

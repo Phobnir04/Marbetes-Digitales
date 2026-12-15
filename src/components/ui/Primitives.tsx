@@ -490,7 +490,9 @@ export function Accordion({ items, defaultOpenId = null }: AccordionProps) {
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-slate-900">{item.title}</p>
                 {item.subtitle && (
-                  <p className="text-xs text-slate-500 mt-0.5 truncate">{item.subtitle}</p>
+                  <p className="text-xs text-slate-500 mt-0.5 leading-snug break-words">
+                    {item.subtitle}
+                  </p>
                 )}
               </div>
               <ChevronDown

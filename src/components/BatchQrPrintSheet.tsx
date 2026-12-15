@@ -1,12 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Loader2, Printer, QrCode, X } from 'lucide-react';
+import { Download, ExternalLink, Loader2, Printer, QrCode, X } from 'lucide-react';
 import {
   RACK_LETTERS,
   type Locator,
   type QrLabelFormat,
   type RackLetter,
 } from '../types/warehouse';
+import { triggerNativePrint } from '../utils/printHelper';
+import {
+  clampQr10x15Cm,
+  DEFAULT_QR_10X15_CM,
+  MAX_QR_10X15_CM,
+  MIN_QR_10X15_CM,
+} from '../utils/qrLabelHelpers';
+import { exportQrLabelsPdf } from '../utils/qrPdfExport';
 import {
   buildUbicacionRange,
   compareUbicaciones,
@@ -56,8 +64,10 @@ export function BatchQrPrintSheet({
   const [endBay, setEndBay] = useState(TOTAL_BAYS_PER_RACK);
   const [format, setFormat] = useState<QrLabelFormat>('zebra_15x10');
   const [qrSize, setQrSize] = useState<QrSizePreset>('large');
+  const [qrWidthCm, setQrWidthCm] = useState<number>(DEFAULT_QR_10X15_CM);
   const [onlyWithStock, setOnlyWithStock] = useState(false);
   const [includeUnregistered, setIncludeUnregistered] = useState(false);
+  const [printBlockedBanner, setPrintBlockedBanner] = useState(false);
 
   const wasOpenRef = useRef(false);
   const onRackSelectedRef = useRef(onRackSelected);
@@ -68,11 +78,13 @@ export function BatchQrPrintSheet({
   useEffect(() => {
     if (!open) {
       wasOpenRef.current = false;
+      setPrintBlockedBanner(false);
       return;
     }
     if (wasOpenRef.current) return;
     wasOpenRef.current = true;
 
+    setPrintBlockedBanner(false);
     setRack(defaultRack);
     onRackSelectedRef.current?.(defaultRack);
     setSourceMode('range');
@@ -176,6 +188,25 @@ export function BatchQrPrintSheet({
         ? 'Zebra 10 × 15 cm'
         : 'Hoja Carta/A4';
 
+  const handleDownloadPdf = () => {
+    if (printableGroups.length === 0) return;
+    const baseName =
+      sourceMode === 'range'
+        ? `marbetes-qr-${rack}-${String(startBay).padStart(2, '0')}-${String(endBay).padStart(2, '0')}-${format}`
+        : `marbetes-qr-lote-${format}`;
+    exportQrLabelsPdf(printableGroups, format, qrSize, baseName, qrWidthCm);
+  };
+
+  const handlePrintClick = () => {
+    if (printableGroups.length === 0) return;
+    const opened = triggerNativePrint();
+    if (!opened) {
+      setPrintBlockedBanner(true);
+    } else {
+      setPrintBlockedBanner(false);
+    }
+  };
+
   return (
     <AnimatePresence>
       {open && (
@@ -222,12 +253,23 @@ export function BatchQrPrintSheet({
                 </div>
               </div>
 
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-2">
                 <motion.button
                   type="button"
                   whileTap={{ scale: 0.97 }}
                   disabled={printableGroups.length === 0}
-                  onClick={() => window.print()}
+                  onClick={handleDownloadPdf}
+                  className="min-h-[44px] px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>PDF</span>
+                </motion.button>
+
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.97 }}
+                  disabled={printableGroups.length === 0}
+                  onClick={handlePrintClick}
                   className="min-h-[44px] px-4 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Printer className="w-4 h-4" />
@@ -244,6 +286,33 @@ export function BatchQrPrintSheet({
                 </button>
               </div>
             </div>
+
+            {printBlockedBanner && (
+              <div className="px-5 sm:px-6 py-3 bg-amber-50 border-b border-amber-200 flex flex-wrap items-center justify-between gap-3 shrink-0 print:hidden">
+                <p className="text-xs text-amber-950 font-medium leading-snug">
+                  La vista previa dentro de AI Studio bloquea el cuadro de impresión del navegador. Descarga el PDF listo para Zebra o abre la app en una pestaña aparte.
+                </p>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleDownloadPdf}
+                    className="min-h-[36px] px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Descargar PDF</span>
+                  </button>
+                  <a
+                    href={typeof window !== 'undefined' ? window.location.href : './'}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[36px] px-3 rounded-lg bg-white border border-amber-300 hover:bg-amber-100 text-amber-950 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Abrir en pestaña nueva</span>
+                  </a>
+                </div>
+              </div>
+            )}
 
             {/* Panel de configuración de rango y formato Zebra */}
             <div className="px-5 sm:px-6 py-4 border-b border-slate-200 bg-slate-50/70 space-y-3.5 shrink-0 print:hidden">
@@ -310,36 +379,71 @@ export function BatchQrPrintSheet({
                 </div>
 
                 {/* Tamaño del código QR */}
-                <div
-                  role="tablist"
-                  aria-label="Tamaño del código QR"
-                  className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-200/70"
-                >
-                  {(
-                    [
-                      { id: 'standard', label: 'QR Normal' },
-                      { id: 'large', label: 'QR Grande' },
-                    ] as const
-                  ).map((sz) => {
-                    const active = qrSize === sz.id;
-                    return (
-                      <button
-                        key={sz.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        onClick={() => setQrSize(sz.id)}
-                        className={`min-h-[38px] px-2.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-white text-slate-900 shadow-sm'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        {sz.label}
-                      </button>
-                    );
-                  })}
-                </div>
+                {format === 'zebra_10x15' ? (
+                  <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-slate-200/70 min-h-[44px]">
+                    <label
+                      htmlFor="batch-qr-width-slider"
+                      className="text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0"
+                    >
+                      Ancho QR
+                    </label>
+                    <input
+                      id="batch-qr-width-slider"
+                      type="range"
+                      min={MIN_QR_10X15_CM}
+                      max={MAX_QR_10X15_CM}
+                      step={0.2}
+                      value={qrWidthCm}
+                      onChange={(e) => setQrWidthCm(clampQr10x15Cm(Number(e.target.value)))}
+                      className="warehouse-slider w-24 sm:w-28 cursor-pointer"
+                    />
+                    <span className="font-mono text-xs font-bold text-blue-700 tabular-nums whitespace-nowrap shrink-0 min-w-[46px] text-right">
+                      {qrWidthCm.toFixed(1)} cm
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setQrWidthCm(MAX_QR_10X15_CM)}
+                      className={`min-h-[28px] px-2 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                        qrWidthCm >= MAX_QR_10X15_CM
+                          ? 'bg-blue-700 text-white'
+                          : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
+                      }`}
+                    >
+                      Máx
+                    </button>
+                  </div>
+                ) : (
+                  <div
+                    role="tablist"
+                    aria-label="Tamaño del código QR"
+                    className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-200/70"
+                  >
+                    {(
+                      [
+                        { id: 'standard', label: 'QR Normal' },
+                        { id: 'large', label: 'QR Grande' },
+                      ] as const
+                    ).map((sz) => {
+                      const active = qrSize === sz.id;
+                      return (
+                        <button
+                          key={sz.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setQrSize(sz.id)}
+                          className={`min-h-[38px] px-2.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-white text-slate-900 shadow-sm'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {sz.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {sourceMode === 'range' && (
@@ -527,6 +631,7 @@ export function BatchQrPrintSheet({
                       rack={group.rack}
                       format={format}
                       qrSize={qrSize}
+                      qrWidthCm={qrWidthCm}
                     />
                   ))}
                 </div>

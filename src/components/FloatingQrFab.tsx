@@ -67,8 +67,10 @@ export function FloatingQrFab({
     startLeft: number;
     startTop: number;
     moved: boolean;
+    captured: boolean;
   } | null>(null);
 
+  const suppressNextClickUntilRef = useRef(0);
   const coordsRef = useRef(coords);
   coordsRef.current = coords;
 
@@ -88,7 +90,6 @@ export function FloatingQrFab({
 
   const handlePointerDown = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
-    e.currentTarget.setPointerCapture(e.pointerId);
     draggingRef.current = {
       pointerId: e.pointerId,
       startClientX: e.clientX,
@@ -96,6 +97,7 @@ export function FloatingQrFab({
       startLeft: coordsRef.current.left,
       startTop: coordsRef.current.top,
       moved: false,
+      captured: false,
     };
   }, []);
 
@@ -109,6 +111,14 @@ export function FloatingQrFab({
     if (!drag.moved && Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX) {
       drag.moved = true;
       setIsDragging(true);
+      if (!drag.captured) {
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          drag.captured = true;
+        } catch {
+          // ignore if pointer capture is unavailable
+        }
+      }
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
         navigator.vibrate(12);
       }
@@ -123,27 +133,36 @@ export function FloatingQrFab({
   }, []);
 
   const finishPointer = useCallback(
-    (e: React.PointerEvent<HTMLButtonElement>, cancelled: boolean) => {
+    (e: React.PointerEvent<HTMLButtonElement>) => {
       const drag = draggingRef.current;
       if (!drag || drag.pointerId !== e.pointerId) return;
       draggingRef.current = null;
       setIsDragging(false);
 
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      if (drag.captured && e.currentTarget.hasPointerCapture(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
       }
 
       if (drag.moved) {
+        suppressNextClickUntilRef.current = performance.now() + 450;
         const nextRatio = pixelsToRatio(coordsRef.current.left, coordsRef.current.top);
         onPositionChange(nextRatio);
-        return;
-      }
-
-      if (!cancelled) {
-        onScan();
       }
     },
-    [onPositionChange, onScan]
+    [onPositionChange]
+  );
+
+  const handleClick = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      if (performance.now() < suppressNextClickUntilRef.current) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      e.stopPropagation();
+      onScan();
+    },
+    [onScan]
   );
 
   return (
@@ -151,14 +170,9 @@ export function FloatingQrFab({
       type="button"
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
-      onPointerUp={(e) => finishPointer(e, false)}
-      onPointerCancel={(e) => finishPointer(e, true)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          onScan();
-        }
-      }}
+      onPointerUp={finishPointer}
+      onPointerCancel={finishPointer}
+      onClick={handleClick}
       style={{
         transform: `translate3d(${coords.left}px, ${coords.top}px, 0)`,
       }}

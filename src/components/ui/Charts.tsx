@@ -300,7 +300,7 @@ export function InventoryHealthPieChart({
               <span className="font-mono text-2xl font-bold text-slate-900 tabular-nums leading-none">
                 {focusedArc ? `${focusedArc.pct}%` : segments.total}
               </span>
-              <span className="text-[10px] font-semibold text-slate-500 mt-1 truncate max-w-[84px]">
+              <span className="text-[10px] font-semibold text-slate-500 mt-1 leading-tight max-w-[92px] break-words">
                 {focusedArc ? focusedArc.label : 'marbetes'}
               </span>
             </div>
@@ -325,7 +325,7 @@ export function InventoryHealthPieChart({
                     className="w-2.5 h-2.5 rounded-full shrink-0"
                     style={{ backgroundColor: arc.color }}
                   />
-                  <span className="text-xs font-medium text-slate-700 truncate">
+                  <span className="text-xs font-medium text-slate-700 leading-snug break-words">
                     {arc.label}
                   </span>
                 </span>

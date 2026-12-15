@@ -16,9 +16,11 @@ import type {
   LocatorRealtimeDelta,
   LoginInput,
   MarbeteData,
+  PickerLoginOption,
   QrFabPosition,
   RackLetter,
   SessionStatus,
+  SupabaseUsageMetrics,
   UpdateLocatorInput,
   UpdateUserInput,
   UserProfile,
@@ -34,6 +36,8 @@ export interface IWarehouseRepository {
   getSessionStatus(): Promise<SessionStatus>;
 
   login(input: LoginInput): Promise<UserProfile>;
+
+  fetchPickerLoginOptions(): Promise<PickerLoginOption[]>;
 
   logout(): Promise<void>;
 
@@ -99,4 +103,6 @@ export interface IWarehouseRepository {
   checkHasResponsibilities(): Promise<boolean>;
 
   subscribeActivityEvents(onEvent: (event: WarehouseActivityEvent) => void): () => void;
+
+  fetchSupabaseUsageMetrics(): Promise<SupabaseUsageMetrics>;
 }

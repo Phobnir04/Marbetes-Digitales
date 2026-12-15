@@ -101,7 +101,7 @@ export function DeleteLocatorModal({
                 </div>
                 <div>
                   <p className="text-slate-500">Responsable fijo</p>
-                  <p className="font-semibold text-slate-900 truncate mt-0.5">
+                  <p className="font-semibold text-slate-900 break-words mt-0.5">
                     {locator.responsableFijo || 'Sin asignar'}
                   </p>
                 </div>

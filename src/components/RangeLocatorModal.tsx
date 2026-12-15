@@ -649,11 +649,13 @@ export function RangeLocatorModal({
                   <div className="min-w-0">
                     <h2
                       id="range-modal-title"
-                      className="text-lg sm:text-xl font-bold text-slate-900 truncate"
+                      className="text-lg sm:text-xl font-bold text-slate-900 leading-snug break-words"
                     >
                       {currentHeader.title}
                     </h2>
-                    <p className="text-xs text-slate-500 truncate">{currentHeader.subtitle}</p>
+                    <p className="text-xs text-slate-500 leading-snug break-words">
+                      {currentHeader.subtitle}
+                    </p>
                   </div>
                 </div>
 

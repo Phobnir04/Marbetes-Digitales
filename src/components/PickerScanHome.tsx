@@ -48,7 +48,7 @@ export function PickerScanHome({
               {user.displayName}
             </h2>
             <p className="text-sm text-slate-300 leading-relaxed">
-              Apunta la cámara al marbete QR del rack para abrir la ubicación al instante.
+              Escanea el marbete QR del rack con el lector o escribe la ubicación para abrirla al instante.
             </p>
           </div>
 

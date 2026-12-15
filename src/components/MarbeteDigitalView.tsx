@@ -436,7 +436,7 @@ export function MarbeteDigitalView({
             )}
 
             {locator && (
-              <span className="font-mono text-sm sm:text-base font-bold text-blue-700 truncate">
+              <span className="font-mono text-sm sm:text-base font-bold text-blue-700 shrink-0 whitespace-nowrap">
                 {locator.ubicacion}
               </span>
             )}
@@ -711,24 +711,20 @@ export function MarbeteDigitalView({
                               : 'bg-white text-slate-900 border-slate-200 hover:border-blue-400 hover:bg-blue-50/40'
                           }`}
                         >
-                          <div className="min-w-0">
-                            <p className="font-mono text-sm font-bold truncate">
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <p className="font-mono text-sm font-bold break-all leading-snug">
                               {sib.sku}
                             </p>
                             {(sib.talla || sib.lote || sibExp.status !== 'ok') && (
-                              <p
-                                className={`text-[11px] truncate ${
+                              <div
+                                className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-snug ${
                                   isActive ? 'text-slate-300' : 'text-slate-500'
                                 }`}
                               >
-                                {[
-                                  sib.talla ? `Talla ${sib.talla}` : '',
-                                  sib.lote ? `Lote ${sib.lote}` : '',
-                                  sibExp.status !== 'ok' ? sibExp.label : '',
-                                ]
-                                  .filter(Boolean)
-                                  .join(' · ')}
-                              </p>
+                                {sib.talla && <span>Talla {sib.talla}</span>}
+                                {sib.lote && <span>Lote {sib.lote}</span>}
+                                {sibExp.status !== 'ok' && <span>{sibExp.label}</span>}
+                              </div>
                             )}
                           </div>
                           <span
@@ -1414,7 +1410,7 @@ export function MarbeteDigitalView({
 
                         {/* 2° Pedido/Motivo + 3° Quién y cuándo */}
                         <div className="flex-1 min-w-0 space-y-0.5">
-                          <p className="text-sm font-semibold text-slate-900 truncate">
+                          <p className="text-sm font-semibold text-slate-900 break-words leading-snug">
                             {mov.tipo === 'ajuste' ? 'Ajuste' : 'Pedido'}{' '}
                             <span className="font-mono font-bold">{mov.pedido}</span>
                           </p>

@@ -3,7 +3,12 @@ import {
   getStoredSessionToken,
   saveSessionToken,
 } from '../lib/sessionStore';
-import { callSupabaseRpc, supabase } from '../lib/supabase';
+import {
+  callSupabaseRpc,
+  flushUsageBuffer,
+  recordRealtimeUsageEvent,
+  supabase,
+} from '../lib/supabase';
 import {
   RACK_LETTERS,
   type AssignResponsibleRangeInput,
@@ -23,10 +28,12 @@ import {
   type LocatorRealtimeDelta,
   type LoginInput,
   type MarbeteData,
+  type PickerLoginOption,
   type QrFabPosition,
   type RackLetter,
   type RackSummaryBucket,
   type SessionStatus,
+  type SupabaseUsageMetrics,
   type UpdateLocatorInput,
   type UpdateUserInput,
   type UserProfile,
@@ -477,6 +484,25 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
     return user;
   }
 
+  async fetchPickerLoginOptions(): Promise<PickerLoginOption[]> {
+    const raw = await callSupabaseRpc<unknown[]>('warehouse_users_list_pickers', {});
+    const rows = Array.isArray(raw) ? raw : [];
+    const mapped: PickerLoginOption[] = [];
+
+    for (const item of rows) {
+      if (!item || typeof item !== 'object') continue;
+      const row = item as Record<string, unknown>;
+      const username = String(row.username ?? '').trim().toLowerCase();
+      if (!username) continue;
+      const displayName =
+        String(row.displayName ?? row.display_name ?? username).trim() || username;
+      mapped.push({ username, displayName });
+    }
+
+    mapped.sort((a, b) => a.displayName.localeCompare(b.displayName, 'es'));
+    return mapped;
+  }
+
   async logout(): Promise<void> {
     const token = await getStoredSessionToken();
     activeSessionUser = null;
@@ -684,6 +710,7 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
         },
         (payload) => {
           if (!active) return;
+          recordRealtimeUsageEvent(640);
           if (payload.eventType === 'DELETE') {
             const oldRow = (payload.old ?? {}) as Record<string, unknown>;
             const deletedId = String(oldRow.id ?? '');
@@ -748,7 +775,9 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
           table: 'warehouse_locators',
         },
         () => {
-          if (active) refresh();
+          if (!active) return;
+          recordRealtimeUsageEvent(640);
+          refresh();
         }
       )
       .subscribe();
@@ -1262,6 +1291,7 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
         },
         (payload) => {
           if (!active) return;
+          recordRealtimeUsageEvent(640);
           const changedId = String(
             (payload.new as { id?: string } | null)?.id ??
               (payload.old as { id?: string } | null)?.id ??
@@ -1292,6 +1322,7 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
         },
         (payload) => {
           if (!active) return;
+          recordRealtimeUsageEvent(512);
           const changedLocId = String(
             (payload.new as { locator_id?: string } | null)?.locator_id ?? ''
           );
@@ -1463,6 +1494,7 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
         },
         (payload) => {
           if (!active || !payload.new || typeof payload.new !== 'object') return;
+          recordRealtimeUsageEvent(512);
           const mapped = mapSupabaseActivityEvent(payload.new);
           if (seenIds.has(mapped.id)) return;
           seenIds.add(mapped.id);
@@ -1478,6 +1510,48 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
     return () => {
       active = false;
       void supabase.removeChannel(channel);
+    };
+  }
+
+  async fetchSupabaseUsageMetrics(): Promise<SupabaseUsageMetrics> {
+    const { token } = await requireAuthorizedAuth(
+      (r) => r === 'admin',
+      'Solo el administrador puede consultar el consumo de Supabase.'
+    );
+
+    await flushUsageBuffer(false).catch(() => undefined);
+
+    const raw = await callSupabaseRpc<Record<string, unknown>>('warehouse_usage_metrics_get', {
+      p_token: token,
+    });
+
+    if (!raw || typeof raw !== 'object') {
+      throw new Error('Supabase no devolvió las métricas de consumo.');
+    }
+
+    return {
+      monthKey: String(raw.month_key ?? raw.monthKey ?? ''),
+      dbSizeBytes: Number(raw.db_size_bytes ?? raw.dbSizeBytes ?? 0),
+      dbLimitBytes: Number(raw.db_limit_bytes ?? raw.dbLimitBytes ?? 524288000),
+      rpcRequests: Number(raw.rpc_requests ?? raw.rpcRequests ?? 0),
+      readRequests: Number(raw.read_requests ?? raw.readRequests ?? 0),
+      writeRequests: Number(raw.write_requests ?? raw.writeRequests ?? 0),
+      estimatedEgressBytes: Number(raw.estimated_egress_bytes ?? raw.estimatedEgressBytes ?? 0),
+      egressLimitBytes: Number(raw.egress_limit_bytes ?? raw.egressLimitBytes ?? 5368709120),
+      realtimeEvents: Number(raw.realtime_events ?? raw.realtimeEvents ?? 0),
+      realtimeLimitEvents: Number(raw.realtime_limit_events ?? raw.realtimeLimitEvents ?? 2000000),
+      monthlyMovements: Number(raw.monthly_movements ?? raw.monthlyMovements ?? 0),
+      monthlyActivityEvents: Number(
+        raw.monthly_activity_events ?? raw.monthlyActivityEvents ?? 0
+      ),
+      monthlySessions: Number(raw.monthly_sessions ?? raw.monthlySessions ?? 0),
+      totalLocators: Number(raw.total_locators ?? raw.totalLocators ?? 0),
+      totalUsers: Number(raw.total_users ?? raw.totalUsers ?? 0),
+      pgTableReads: Number(raw.pg_table_reads ?? raw.pgTableReads ?? 0),
+      pgTableWrites: Number(raw.pg_table_writes ?? raw.pgTableWrites ?? 0),
+      pgStatsResetAt: (raw.pg_stats_reset_at ?? raw.pgStatsResetAt ?? null) as string | null,
+      usageUpdatedAt: (raw.usage_updated_at ?? raw.usageUpdatedAt ?? null) as string | null,
+      collectedAt: String(raw.collected_at ?? raw.collectedAt ?? new Date().toISOString()),
     };
   }
 }

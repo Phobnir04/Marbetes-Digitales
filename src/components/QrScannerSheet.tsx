@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import jsQR from 'jsqr';
-import { ArrowRight, Camera, Keyboard, QrCode, ScanLine, X } from 'lucide-react';
+import { QrCode, ScanLine, Search, X } from 'lucide-react';
 import { extractLocatorRefFromScan } from '../utils/qrUrl';
+import { normalizeUbicacion, UBICACION_REGEX } from '../utils/validation';
 
 interface QrScannerSheetProps {
   open: boolean;
@@ -10,45 +10,36 @@ interface QrScannerSheetProps {
   onDetected: (locatorRef: string) => void;
 }
 
-interface BarcodeDetectorLike {
-  detect: (source: HTMLVideoElement | HTMLCanvasElement) => Promise<{ rawValue?: string }[]>;
+function isUrlOrQueryPayload(raw: string): boolean {
+  const lower = raw.trim().toLowerCase();
+  return (
+    lower.startsWith('http://') ||
+    lower.startsWith('https://') ||
+    lower.includes('localizador=')
+  );
 }
 
-declare global {
-  interface Window {
-    BarcodeDetector?: new (options?: { formats?: string[] }) => BarcodeDetectorLike;
-  }
+function isCompleteUbicacion(raw: string): boolean {
+  return UBICACION_REGEX.test(normalizeUbicacion(raw));
 }
 
 export function QrScannerSheet({ open, onClose, onDetected }: QrScannerSheetProps) {
-  const [mode, setMode] = useState<'wedge' | 'camera'>('wedge');
   const [scanInput, setScanInput] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [cameraError, setCameraError] = useState<string | null>(null);
-  const [cameraStarting, setCameraStarting] = useState(false);
   const [shaking, setShaking] = useState(false);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const rafRef = useRef<number | null>(null);
   const handledRef = useRef(false);
+  const openedAtRef = useRef(0);
+  const autoOpenTimerRef = useRef<number | null>(null);
+  const lastChangeAtRef = useRef(0);
+  const burstCharsRef = useRef(0);
+  const prevLenRef = useRef(0);
 
-  const stopCamera = useCallback(() => {
-    setCameraStarting(false);
-    if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-    if (streamRef.current) {
-      for (const track of streamRef.current.getTracks()) {
-        track.stop();
-      }
-      streamRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
+  const clearAutoOpenTimer = useCallback(() => {
+    if (autoOpenTimerRef.current !== null) {
+      window.clearTimeout(autoOpenTimerRef.current);
+      autoOpenTimerRef.current = null;
     }
   }, []);
 
@@ -69,25 +60,31 @@ export function QrScannerSheet({ open, onClose, onDetected }: QrScannerSheetProp
 
   useEffect(() => {
     if (!open) {
-      stopCamera();
+      clearAutoOpenTimer();
       return;
     }
 
+    openedAtRef.current = performance.now();
     handledRef.current = false;
+    lastChangeAtRef.current = 0;
+    burstCharsRef.current = 0;
+    prevLenRef.current = 0;
     setScanInput('');
     setErrorMsg(null);
-    setCameraError(null);
-    setMode('wedge');
 
+    const rafId = window.requestAnimationFrame(() => {
+      inputRef.current?.focus({ preventScroll: true });
+    });
     const focusTimer = window.setTimeout(() => {
-      inputRef.current?.focus();
-    }, 120);
+      inputRef.current?.focus({ preventScroll: true });
+    }, 90);
 
     return () => {
+      window.cancelAnimationFrame(rafId);
       window.clearTimeout(focusTimer);
-      stopCamera();
+      clearAutoOpenTimer();
     };
-  }, [open, stopCamera]);
+  }, [open, clearAutoOpenTimer]);
 
   const handlePayload = useCallback(
     (raw: string): boolean => {
@@ -97,148 +94,92 @@ export function QrScannerSheet({ open, onClose, onDetected }: QrScannerSheetProp
       }
       if (handledRef.current) return true;
       handledRef.current = true;
+      clearAutoOpenTimer();
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
         navigator.vibrate(50);
       }
-      stopCamera();
       onClose();
       onDetected(ref);
       return true;
     },
-    [onClose, onDetected, stopCamera]
+    [clearAutoOpenTimer, onClose, onDetected]
   );
 
-  useEffect(() => {
-    if (!open || mode !== 'camera') {
-      stopCamera();
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const nextValue = e.target.value;
+    setScanInput(nextValue);
+    if (errorMsg) setErrorMsg(null);
+    clearAutoOpenTimer();
+
+    const now = performance.now();
+    const deltaChars = Math.max(0, nextValue.length - prevLenRef.current);
+    prevLenRef.current = nextValue.length;
+
+    if (now - lastChangeAtRef.current <= 75 && deltaChars > 0) {
+      burstCharsRef.current += deltaChars;
+    } else {
+      burstCharsRef.current = deltaChars;
+    }
+    lastChangeAtRef.current = now;
+
+    const trimmed = nextValue.trim();
+    if (!trimmed) {
+      burstCharsRef.current = 0;
       return;
     }
 
-    let cancelled = false;
+    const isBurstOrPaste = deltaChars >= 4 || burstCharsRef.current >= 6;
+    const isAutoCandidate =
+      isUrlOrQueryPayload(trimmed) || isCompleteUbicacion(trimmed) || isBurstOrPaste;
 
-    const startCamera = async () => {
-      if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-        setCameraError('No se puede acceder a la cámara. Usa el lector o escribe la ubicación.');
-        return;
-      }
+    if (!isAutoCandidate) {
+      return;
+    }
 
-      setCameraStarting(true);
-      setCameraError(null);
+    const ref = extractLocatorRefFromScan(trimmed);
+    if (ref) {
+      const delayMs = isBurstOrPaste || isUrlOrQueryPayload(trimmed) ? 90 : 140;
+      autoOpenTimerRef.current = window.setTimeout(() => {
+        handlePayload(trimmed);
+      }, delayMs);
+      return;
+    }
 
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: 'environment' },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-          },
-          audio: false,
-        });
-
-        if (cancelled) {
-          stream.getTracks().forEach((t) => t.stop());
-          return;
-        }
-
-        streamRef.current = stream;
-        const video = videoRef.current;
-        if (!video) return;
-        video.srcObject = stream;
-        await video.play();
-        if (cancelled) return;
-        setCameraStarting(false);
-
-        const detector =
-          typeof window !== 'undefined' && window.BarcodeDetector
-            ? new window.BarcodeDetector({ formats: ['qr_code'] })
-            : null;
-
-        let lastScanAt = 0;
-
-        const scanFrame = async (now: number) => {
-          if (cancelled || handledRef.current) return;
-
-          if (now - lastScanAt >= 110 && video.readyState >= HTMLMediaElement.HAVE_ENOUGH_DATA) {
-            lastScanAt = now;
-
-            if (detector) {
-              try {
-                const results = await detector.detect(video);
-                for (const item of results) {
-                  if (item.rawValue && handlePayload(item.rawValue)) {
-                    return;
-                  }
-                }
-              } catch {
-                // fallback to jsQR below
-              }
-            }
-
-            const canvas = canvasRef.current;
-            if (canvas && video.videoWidth > 0 && video.videoHeight > 0) {
-              const targetW = Math.min(640, video.videoWidth);
-              const scale = targetW / video.videoWidth;
-              const targetH = Math.round(video.videoHeight * scale);
-              if (canvas.width !== targetW || canvas.height !== targetH) {
-                canvas.width = targetW;
-                canvas.height = targetH;
-              }
-              const ctx = canvas.getContext('2d', { willReadFrequently: true });
-              if (ctx) {
-                ctx.drawImage(video, 0, 0, targetW, targetH);
-                const imgData = ctx.getImageData(0, 0, targetW, targetH);
-                const decoded = jsQR(imgData.data, targetW, targetH, {
-                  inversionAttempts: 'dontInvert',
-                });
-                if (decoded?.data) {
-                  if (handlePayload(decoded.data)) {
-                    return;
-                  }
-                  setErrorMsg('El QR escaneado no corresponde a un marbete válido.');
-                }
-              }
-            }
-          }
-
-          rafRef.current = requestAnimationFrame((ts) => {
-            void scanFrame(ts);
-          });
-        };
-
-        rafRef.current = requestAnimationFrame((ts) => {
-          void scanFrame(ts);
-        });
-      } catch {
-        if (!cancelled) {
-          setCameraStarting(false);
-          setCameraError(
-            'No se pudo abrir la cámara. Verifica los permisos del navegador o ingresa el código manualmente.'
+    if (isBurstOrPaste && trimmed.length >= 8) {
+      autoOpenTimerRef.current = window.setTimeout(() => {
+        if (!handledRef.current) {
+          setErrorMsg(
+            'Código no reconocido. Usa un QR de marbete, ID o ubicación A-01-1 a L-54-1.'
           );
+          setShaking(true);
         }
-      }
-    };
+      }, 200);
+    }
+  };
 
-    void startCamera();
-
-    return () => {
-      cancelled = true;
-      stopCamera();
-    };
-  }, [open, mode, handlePayload, stopCamera]);
-
-  const handleSubmitWedge = (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    clearAutoOpenTimer();
     setErrorMsg(null);
     if (!scanInput.trim()) {
       setErrorMsg('Escanea un QR o escribe la ubicación (ej. B-08-1).');
       setShaking(true);
+      inputRef.current?.focus({ preventScroll: true });
       return;
     }
     const ok = handlePayload(scanInput);
     if (!ok) {
-      setErrorMsg('Código no reconocido. Usa un QR de marbete, ID o ubicación A-01-1 a L-54-1.');
+      setErrorMsg(
+        'Código no reconocido. Usa un QR de marbete, ID o ubicación A-01-1 a L-54-1.'
+      );
       setShaking(true);
     }
+  };
+
+  const handleBackdropClick = () => {
+    if (performance.now() - openedAtRef.current < 320) return;
+    if (handledRef.current) return;
+    onClose();
   };
 
   return (
@@ -249,7 +190,7 @@ export function QrScannerSheet({ open, onClose, onDetected }: QrScannerSheetProp
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            onClick={onClose}
+            onClick={handleBackdropClick}
             className="fixed inset-0 bg-slate-950/55 backdrop-blur-sm"
           />
 
@@ -262,6 +203,7 @@ export function QrScannerSheet({ open, onClose, onDetected }: QrScannerSheetProp
             }}
             exit={{ y: '100%', opacity: 0 }}
             transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+            onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
             aria-labelledby="qr-scanner-title"
@@ -278,10 +220,10 @@ export function QrScannerSheet({ open, onClose, onDetected }: QrScannerSheetProp
                 </div>
                 <div>
                   <h2 id="qr-scanner-title" className="text-lg font-bold text-slate-900">
-                    Escanear o buscar QR
+                    Escanear QR
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Escanea el código o escribe la ubicación
+                    Escanea el código o escribe la ubicación para abrir al instante
                   </p>
                 </div>
               </div>
@@ -295,63 +237,7 @@ export function QrScannerSheet({ open, onClose, onDetected }: QrScannerSheetProp
               </button>
             </div>
 
-            <div className="p-5 sm:p-6 space-y-5 overflow-y-auto">
-              <div
-                role="tablist"
-                aria-label="Modo de lectura QR"
-                className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={mode === 'wedge'}
-                  onClick={() => {
-                    setMode('wedge');
-                    setErrorMsg(null);
-                    setTimeout(() => inputRef.current?.focus(), 60);
-                  }}
-                  className={`relative min-h-[44px] px-3 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
-                    mode === 'wedge' ? 'text-slate-900' : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {mode === 'wedge' && (
-                    <motion.span
-                      layoutId="scannerModeTab"
-                      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                      className="absolute inset-0 bg-white rounded-lg shadow-sm"
-                    />
-                  )}
-                  <span className="relative z-10 flex items-center gap-2">
-                    <Keyboard className="w-4 h-4" />
-                    <span>Lector / Texto</span>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={mode === 'camera'}
-                  onClick={() => {
-                    setMode('camera');
-                    setErrorMsg(null);
-                  }}
-                  className={`relative min-h-[44px] px-3 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
-                    mode === 'camera' ? 'text-slate-900' : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {mode === 'camera' && (
-                    <motion.span
-                      layoutId="scannerModeTab"
-                      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                      className="absolute inset-0 bg-white rounded-lg shadow-sm"
-                    />
-                  )}
-                  <span className="relative z-10 flex items-center gap-2">
-                    <Camera className="w-4 h-4" />
-                    <span>Cámara</span>
-                  </span>
-                </button>
-              </div>
-
+            <div className="p-5 sm:p-6 space-y-4 overflow-y-auto">
               {errorMsg && (
                 <div
                   role="alert"
@@ -361,91 +247,62 @@ export function QrScannerSheet({ open, onClose, onDetected }: QrScannerSheetProp
                 </div>
               )}
 
-              {mode === 'wedge' ? (
-                <form onSubmit={handleSubmitWedge} className="space-y-4">
-                  <div className="space-y-1.5">
-                    <label htmlFor="scan-qr-input" className="text-xs font-semibold text-slate-700 block">
-                      Ubicación o código QR
-                    </label>
-                    <div className="relative">
-                      <QrCode className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        ref={inputRef}
-                        id="scan-qr-input"
-                        type="text"
-                        autoCapitalize="none"
-                        autoCorrect="off"
-                        value={scanInput}
-                        onChange={(e) => {
-                          setScanInput(e.target.value);
-                          if (errorMsg) setErrorMsg(null);
-                        }}
-                        placeholder="Ej. B-08-1"
-                        className="w-full min-h-[50px] pl-10 pr-4 rounded-xl border border-slate-300 bg-white font-mono text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
-                      />
-                    </div>
-                  </div>
-
-                  <motion.button
-                    type="submit"
-                    whileTap={{ scale: 0.98 }}
-                    className="w-full min-h-[52px] px-5 rounded-2xl bg-blue-700 hover:bg-blue-800 text-white text-sm sm:text-base font-semibold flex items-center justify-center gap-2 cursor-pointer"
+              <form onSubmit={handleSubmit} className="space-y-3">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="scan-qr-input"
+                    className="text-xs font-semibold text-slate-700 block"
                   >
-                    <span>Abrir marbete</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </motion.button>
-                </form>
-              ) : (
-                <div className="space-y-4">
-                  <div className="relative aspect-[4/3] w-full rounded-2xl overflow-hidden bg-slate-950 border border-slate-200 flex items-center justify-center">
-                    <video
-                      ref={videoRef}
-                      playsInline
-                      muted
-                      className="w-full h-full object-cover"
+                    Lector QR o ubicación
+                  </label>
+                  <div className="relative flex items-center">
+                    <QrCode className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      ref={inputRef}
+                      id="scan-qr-input"
+                      type="text"
+                      autoFocus
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      enterKeyHint="search"
+                      value={scanInput}
+                      onChange={handleInputChange}
+                      placeholder="Escanea el QR o escribe (ej. B-08-1)"
+                      className="w-full min-h-[52px] pl-10 pr-24 rounded-xl border border-slate-300 bg-white font-mono text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
                     />
-                    <canvas ref={canvasRef} className="hidden" aria-hidden="true" />
-
-                    {!cameraError && (
-                      <div
-                        aria-hidden="true"
-                        className="absolute inset-0 pointer-events-none flex items-center justify-center"
-                      >
-                        <div className="w-48 h-48 rounded-2xl border-2 border-blue-400/90 shadow-[0_0_0_9999px_rgba(2,6,23,0.38)]" />
-                      </div>
-                    )}
-
-                    {cameraStarting && !cameraError && (
-                      <div className="absolute inset-0 bg-slate-950/75 text-white text-sm font-medium flex items-center justify-center">
-                        Abriendo cámara...
-                      </div>
-                    )}
-
-                    {cameraError && (
-                      <div className="absolute inset-0 bg-slate-900 text-white p-6 flex flex-col items-center justify-center text-center gap-3">
-                        <Camera className="w-8 h-8 text-slate-400" />
-                        <p className="text-sm text-slate-200 leading-relaxed">{cameraError}</p>
+                    <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                      {scanInput.length > 0 && (
                         <button
                           type="button"
                           onClick={() => {
-                            setMode('wedge');
-                            setTimeout(() => inputRef.current?.focus(), 60);
+                            clearAutoOpenTimer();
+                            setScanInput('');
+                            prevLenRef.current = 0;
+                            burstCharsRef.current = 0;
+                            setErrorMsg(null);
+                            inputRef.current?.focus({ preventScroll: true });
                           }}
-                          className="min-h-[44px] px-4 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold cursor-pointer"
+                          aria-label="Limpiar código"
+                          className="w-9 h-9 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
                         >
-                          Escribir ubicación
+                          <X className="w-4 h-4" />
                         </button>
-                      </div>
-                    )}
+                      )}
+                      <button
+                        type="submit"
+                        aria-label="Buscar marbete"
+                        className="w-10 h-10 rounded-lg bg-blue-700 hover:bg-blue-800 text-white flex items-center justify-center cursor-pointer"
+                      >
+                        <Search className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
-
-                  {!cameraError && (
-                    <p className="text-xs text-slate-500 text-center">
-                      Apunta al código QR del marbete.
-                    </p>
-                  )}
                 </div>
-              )}
+
+                <p className="text-xs text-slate-500">
+                  Al detectar un QR válido o una ubicación completa (ej. <span className="font-mono font-semibold text-slate-700">B-08-1</span>), el marbete se abrirá en automático.
+                </p>
+              </form>
             </div>
           </motion.div>
         </div>
