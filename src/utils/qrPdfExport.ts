@@ -3,8 +3,14 @@ import QRCode from 'qrcode';
 import type { QrLabelFormat, RackLetter } from '../types/warehouse';
 import {
   clampQr10x15Cm,
+  clampQr15x10Cm,
   DEFAULT_QR_10X15_CM,
+  DEFAULT_QR_15X10_CM,
   getRackPositionLabel,
+  getZebra15x10SplitPanelMm,
+  isZebra15x10SplitLayout,
+  ZEBRA_15X10_SIDE_ZONE_PCT,
+  type QrElementAlign,
 } from './qrLabelHelpers';
 import { buildLocatorQrUrl } from './qrUrl';
 
@@ -47,36 +53,120 @@ function drawVectorQr(
 function drawZebra15x10Page(
   doc: jsPDF,
   item: PrintableQrPdfItem,
-  qrSize: QrPdfSizePreset
+  qrWidth15x10Cm: number,
+  qrAlign: QrElementAlign,
+  textAlign: QrElementAlign
 ): void {
   const margin = 1.5;
   const cardW = 150 - margin * 2;
   const cardH = 100 - margin * 2;
-  const headerH = 21;
+  const positionLabel = getRackPositionLabel(item.rack);
+  const clampedCm = clampQr15x10Cm(qrWidth15x10Cm, qrAlign, textAlign);
+  const qrMm = clampedCm * 10;
+  const isSplit = isZebra15x10SplitLayout(qrAlign, textAlign);
 
   doc.setDrawColor(0, 0, 0);
   doc.setLineWidth(0.55);
   doc.rect(margin, margin, cardW, cardH, 'S');
 
+  if (isSplit) {
+    const qrPanelW = getZebra15x10SplitPanelMm(qrMm, cardW);
+    const infoPanelW = cardW - qrPanelW;
+    const qrOnLeft = qrAlign === 'left';
+    const qrPanelX = qrOnLeft ? margin : margin + infoPanelW;
+    const infoPanelX = qrOnLeft ? margin + qrPanelW : margin;
+    const dividerX = qrOnLeft ? margin + qrPanelW : margin + infoPanelW;
+
+    const qrX = qrPanelX + (qrPanelW - qrMm) / 2;
+    const qrY = margin + (cardH - qrMm) / 2;
+    drawVectorQr(doc, buildLocatorQrUrl(item.ubicacion), qrX, qrY, qrMm);
+
+    const footerH = 31;
+    const headerH = cardH - footerH;
+    const footerTop = margin + headerH;
+
+    doc.setFillColor(0, 0, 0);
+    doc.rect(infoPanelX, margin, infoPanelW, headerH, 'F');
+
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.55);
+    doc.line(dividerX, margin, dividerX, margin + cardH);
+    doc.line(infoPanelX, footerTop, infoPanelX + infoPanelW, footerTop);
+
+    const infoCenterX = infoPanelX + infoPanelW / 2;
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.5);
+    doc.text('Marbete QR', infoCenterX, margin + headerH / 2 - 5.5, { align: 'center' });
+
+    doc.setFont('courier', 'bold');
+    doc.setFontSize(29);
+    doc.text(item.ubicacion, infoCenterX, margin + headerH / 2 + 8.5, { align: 'center' });
+
+    doc.setTextColor(0, 0, 0);
+    doc.setFont('helvetica', 'bold');
+    if (positionLabel) {
+      doc.setFontSize(16.5);
+      doc.text(`Rack ${item.rack}`, infoCenterX, footerTop + 12.5, { align: 'center' });
+      doc.setFontSize(12);
+      doc.text(positionLabel.toUpperCase(), infoCenterX, footerTop + 21.5, { align: 'center' });
+    } else {
+      doc.setFontSize(17.5);
+      doc.text(`Rack ${item.rack}`, infoCenterX, footerTop + 17.5, { align: 'center' });
+    }
+    return;
+  }
+
+  const headerH = 19.5;
+  const footerH = 13.5;
+  const sideZoneW = cardW * (ZEBRA_15X10_SIDE_ZONE_PCT / 100);
+
   doc.setFillColor(0, 0, 0);
   doc.rect(margin, margin, cardW, headerH, 'F');
+
+  const textCenterX =
+    textAlign === 'left'
+      ? margin + sideZoneW / 2
+      : textAlign === 'right'
+        ? margin + cardW - sideZoneW / 2
+        : 75;
 
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.5);
-  doc.text(`Marbete QR · Rack ${item.rack}`, 75, margin + 6.4, { align: 'center' });
+  doc.text('Marbete QR', textCenterX, margin + 6.0, { align: 'center' });
 
   doc.setFont('courier', 'bold');
-  doc.setFontSize(31);
-  doc.text(item.ubicacion, 75, margin + 17.5, { align: 'center' });
+  doc.setFontSize(30);
+  doc.text(item.ubicacion, textCenterX, margin + 16.5, { align: 'center' });
 
-  const qrMm = qrSize === 'large' ? 66 : 54;
   const bodyTop = margin + headerH;
-  const bodyH = cardH - headerH;
-  const qrX = (150 - qrMm) / 2;
-  const qrY = bodyTop + (bodyH - qrMm) / 2;
+  const footerTop = margin + cardH - footerH;
+  const bodyH = footerTop - bodyTop;
+  const bodyQrMm = Math.min(bodyH - 2, qrMm);
+  const qrCenterX =
+    qrAlign === 'left'
+      ? margin + sideZoneW / 2
+      : qrAlign === 'right'
+        ? margin + cardW - sideZoneW / 2
+        : 75;
+  const qrX = qrCenterX - bodyQrMm / 2;
+  const qrY = bodyTop + (bodyH - bodyQrMm) / 2;
 
-  drawVectorQr(doc, buildLocatorQrUrl(item.ubicacion), qrX, qrY, qrMm);
+  drawVectorQr(doc, buildLocatorQrUrl(item.ubicacion), qrX, qrY, bodyQrMm);
+
+  doc.setDrawColor(0, 0, 0);
+  doc.setLineWidth(0.45);
+  doc.line(margin, footerTop, margin + cardW, footerTop);
+
+  const footerText = positionLabel
+    ? `Rack ${item.rack}  ·  ${positionLabel.toUpperCase()}`
+    : `Rack ${item.rack}`;
+
+  doc.setTextColor(0, 0, 0);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.text(footerText, textCenterX, footerTop + 8.8, { align: 'center' });
 }
 
 function drawZebra10x15Page(
@@ -169,12 +259,19 @@ function drawSheetCard(
   drawVectorQr(doc, buildLocatorQrUrl(item.ubicacion), qrX, qrY, qrMm);
 }
 
+export interface Zebra15x10PdfOptions {
+  qrWidthCm?: number;
+  qrAlign?: QrElementAlign;
+  textAlign?: QrElementAlign;
+}
+
 export function exportQrLabelsPdf(
   items: PrintableQrPdfItem[],
   format: QrLabelFormat,
   qrSize: QrPdfSizePreset,
   fileNameBase: string,
-  qrWidthCm: number = DEFAULT_QR_10X15_CM
+  qrWidthCm: number = DEFAULT_QR_10X15_CM,
+  zebra15x10Options?: Zebra15x10PdfOptions
 ): void {
   if (items.length === 0) return;
 
@@ -185,9 +282,12 @@ export function exportQrLabelsPdf(
       format: [150, 100],
       compress: true,
     });
+    const qr15x10Cm = zebra15x10Options?.qrWidthCm ?? DEFAULT_QR_15X10_CM;
+    const qrAlign = zebra15x10Options?.qrAlign ?? 'center';
+    const textAlign = zebra15x10Options?.textAlign ?? 'center';
     items.forEach((item, index) => {
       if (index > 0) doc.addPage([150, 100], 'landscape');
-      drawZebra15x10Page(doc, item, qrSize);
+      drawZebra15x10Page(doc, item, qr15x10Cm, qrAlign, textAlign);
     });
     doc.save(`${fileNameBase}.pdf`);
     return;

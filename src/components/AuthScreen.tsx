@@ -186,10 +186,15 @@ export function AuthScreen({
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 sm:p-8 space-y-5">
-          <div>
+          <div className="space-y-1">
             <h2 className="text-xl font-bold text-slate-900 tracking-tight">
               Iniciar sesión
             </h2>
+            {!isApkMode && (
+              <p className="text-xs text-slate-500 leading-relaxed">
+                Acceso por navegador exclusivo para usuarios especiales. Los pickers deben usar la app instalada (APK).
+              </p>
+            )}
           </div>
 
           {visibleError && (
@@ -393,7 +398,7 @@ export function AuthScreen({
             <div className="flex items-center justify-between gap-3 text-xs text-slate-400">
               <span>Marbete Digital Picking</span>
               <span className="font-mono font-medium text-slate-500 tabular-nums">
-                Versión v1.4
+                Versión v1.5
               </span>
             </div>
 

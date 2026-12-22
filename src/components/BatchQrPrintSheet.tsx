@@ -10,9 +10,15 @@ import {
 import { triggerNativePrint } from '../utils/printHelper';
 import {
   clampQr10x15Cm,
+  clampQr15x10Cm,
   DEFAULT_QR_10X15_CM,
+  DEFAULT_QR_15X10_CM,
+  getMaxQr15x10Cm,
+  isZebra15x10SplitLayout,
   MAX_QR_10X15_CM,
   MIN_QR_10X15_CM,
+  MIN_QR_15X10_CM,
+  type QrElementAlign,
 } from '../utils/qrLabelHelpers';
 import { exportQrLabelsPdf } from '../utils/qrPdfExport';
 import {
@@ -49,6 +55,12 @@ const FORMAT_OPTIONS: { id: QrLabelFormat; label: string }[] = [
   { id: 'sheet_a4', label: 'Hoja estándar' },
 ];
 
+const ALIGN_OPTIONS: { id: QrElementAlign; label: string }[] = [
+  { id: 'left', label: 'Izquierda' },
+  { id: 'center', label: 'Centro' },
+  { id: 'right', label: 'Derecha' },
+];
+
 export function BatchQrPrintSheet({
   open,
   locators,
@@ -65,9 +77,16 @@ export function BatchQrPrintSheet({
   const [format, setFormat] = useState<QrLabelFormat>('zebra_15x10');
   const [qrSize, setQrSize] = useState<QrSizePreset>('large');
   const [qrWidthCm, setQrWidthCm] = useState<number>(DEFAULT_QR_10X15_CM);
+  const [qrWidth15x10Cm, setQrWidth15x10Cm] = useState<number>(DEFAULT_QR_15X10_CM);
+  const [qrAlign15x10, setQrAlign15x10] = useState<QrElementAlign>('center');
+  const [textAlign15x10, setTextAlign15x10] = useState<QrElementAlign>('center');
   const [onlyWithStock, setOnlyWithStock] = useState(false);
   const [includeUnregistered, setIncludeUnregistered] = useState(false);
   const [printBlockedBanner, setPrintBlockedBanner] = useState(false);
+
+  const maxQr15x10Cm = getMaxQr15x10Cm(qrAlign15x10, textAlign15x10);
+  const effectiveQr15x10Cm = clampQr15x10Cm(qrWidth15x10Cm, qrAlign15x10, textAlign15x10);
+  const is15x10Split = isZebra15x10SplitLayout(qrAlign15x10, textAlign15x10);
 
   const wasOpenRef = useRef(false);
   const onRackSelectedRef = useRef(onRackSelected);
@@ -194,7 +213,11 @@ export function BatchQrPrintSheet({
       sourceMode === 'range'
         ? `marbetes-qr-${rack}-${String(startBay).padStart(2, '0')}-${String(endBay).padStart(2, '0')}-${format}`
         : `marbetes-qr-lote-${format}`;
-    exportQrLabelsPdf(printableGroups, format, qrSize, baseName, qrWidthCm);
+    exportQrLabelsPdf(printableGroups, format, qrSize, baseName, qrWidthCm, {
+      qrWidthCm: effectiveQr15x10Cm,
+      qrAlign: qrAlign15x10,
+      textAlign: textAlign15x10,
+    });
   };
 
   const handlePrintClick = () => {
@@ -379,7 +402,44 @@ export function BatchQrPrintSheet({
                 </div>
 
                 {/* Tamaño del código QR */}
-                {format === 'zebra_10x15' ? (
+                {format === 'zebra_15x10' ? (
+                  <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-slate-200/70 min-h-[44px]">
+                    <label
+                      htmlFor="batch-qr-15x10-slider"
+                      className="text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0"
+                    >
+                      Ancho QR
+                    </label>
+                    <input
+                      id="batch-qr-15x10-slider"
+                      type="range"
+                      min={MIN_QR_15X10_CM}
+                      max={maxQr15x10Cm}
+                      step={0.2}
+                      value={effectiveQr15x10Cm}
+                      onChange={(e) =>
+                        setQrWidth15x10Cm(
+                          clampQr15x10Cm(Number(e.target.value), qrAlign15x10, textAlign15x10)
+                        )
+                      }
+                      className="warehouse-slider w-24 sm:w-28 cursor-pointer"
+                    />
+                    <span className="font-mono text-xs font-bold text-blue-700 tabular-nums whitespace-nowrap shrink-0 min-w-[46px] text-right">
+                      {effectiveQr15x10Cm.toFixed(1)} cm
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setQrWidth15x10Cm(maxQr15x10Cm)}
+                      className={`min-h-[28px] px-2 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                        effectiveQr15x10Cm >= maxQr15x10Cm
+                          ? 'bg-blue-700 text-white'
+                          : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
+                      }`}
+                    >
+                      Máx
+                    </button>
+                  </div>
+                ) : format === 'zebra_10x15' ? (
                   <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-slate-200/70 min-h-[44px]">
                     <label
                       htmlFor="batch-qr-width-slider"
@@ -445,6 +505,79 @@ export function BatchQrPrintSheet({
                   </div>
                 )}
               </div>
+
+              {format === 'zebra_15x10' && (
+                <div className="p-3 rounded-2xl bg-white border border-slate-200/90 space-y-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="space-y-1">
+                      <span className="text-[11px] font-semibold text-slate-600 block">
+                        Posición del QR
+                      </span>
+                      <div
+                        role="tablist"
+                        aria-label="Posición del QR"
+                        className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100"
+                      >
+                        {ALIGN_OPTIONS.map((opt) => {
+                          const active = qrAlign15x10 === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              role="tab"
+                              aria-selected={active}
+                              onClick={() => setQrAlign15x10(opt.id)}
+                              className={`min-h-[34px] px-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-white text-slate-900 shadow-sm'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <span className="text-[11px] font-semibold text-slate-600 block">
+                        Marbete QR · Rack · Frente/Fondo
+                      </span>
+                      <div
+                        role="tablist"
+                        aria-label="Posición de Marbete QR, Rack y Frente o Fondo"
+                        className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100"
+                      >
+                        {ALIGN_OPTIONS.map((opt) => {
+                          const active = textAlign15x10 === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              role="tab"
+                              aria-selected={active}
+                              onClick={() => setTextAlign15x10(opt.id)}
+                              className={`min-h-[34px] px-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-white text-slate-900 shadow-sm'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-slate-500 leading-snug">
+                    {is15x10Split
+                      ? 'Modo lateral activo: el bloque de datos abarca más de la mitad y las letras quedan centradas.'
+                      : 'Tip: coloca el QR y los datos en lados opuestos (Izquierda / Derecha) para formato lateral; las letras siempre quedan centradas respecto al QR.'}
+                  </p>
+                </div>
+              )}
 
               {sourceMode === 'range' && (
                 <div className="space-y-3 pt-1">
@@ -632,6 +765,9 @@ export function BatchQrPrintSheet({
                       format={format}
                       qrSize={qrSize}
                       qrWidthCm={qrWidthCm}
+                      qrWidth15x10Cm={effectiveQr15x10Cm}
+                      qrAlign={qrAlign15x10}
+                      textAlign={textAlign15x10}
                     />
                   ))}
                 </div>

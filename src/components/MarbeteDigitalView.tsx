@@ -3,6 +3,7 @@ import { motion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowLeftRight,
   Copy,
   LogIn,
   Minus,
@@ -36,10 +37,12 @@ interface MarbeteDigitalViewProps {
   onRequestLogin: () => void;
   onOpenScanner?: () => void;
   hideScannerButton?: boolean;
+  isApkMode?: boolean;
   onEditLocator?: (locator: Locator) => void;
   onDuplicateLocator?: (locator: Locator) => void;
   onAddSkuAtLocation?: (ubicacion: string) => void;
   onSelectSiblingLocator?: (locator: Locator) => void;
+  onRelocateLocator?: (locator: Locator) => void;
   onDeleteLocator?: (locator: Locator) => void;
   onShowQr?: (locator: Locator) => void;
   onLocatorUpdated?: (locator: Locator) => void;
@@ -70,10 +73,12 @@ export function MarbeteDigitalView({
   onRequestLogin,
   onOpenScanner,
   hideScannerButton = false,
+  isApkMode = false,
   onEditLocator,
   onDuplicateLocator,
   onAddSkuAtLocation,
   onSelectSiblingLocator,
+  onRelocateLocator,
   onDeleteLocator,
   onShowQr,
   onLocatorUpdated,
@@ -398,7 +403,8 @@ export function MarbeteDigitalView({
   const hasSecondaryMenu = Boolean(
     locator &&
       currentUser &&
-      ((canEditLocators && onEditLocator) ||
+      ((!isEmptyLocator && onRelocateLocator) ||
+        (canEditLocators && onEditLocator) ||
         (canCreateLocators && (onAddSkuAtLocation || onDuplicateLocator)) ||
         (canDeleteLocators && onDeleteLocator))
   );
@@ -526,6 +532,20 @@ export function MarbeteDigitalView({
                       </button>
                     )}
 
+                    {!isEmptyLocator && onRelocateLocator && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          close();
+                          onRelocateLocator(locator);
+                        }}
+                        className="w-full min-h-[44px] px-3 rounded-xl text-left text-xs sm:text-sm font-semibold text-blue-700 hover:bg-blue-50 flex items-center gap-2.5 cursor-pointer"
+                      >
+                        <ArrowLeftRight className="w-4 h-4" />
+                        <span>Cambiar de localizador</span>
+                      </button>
+                    )}
+
                     {canDeleteLocators && onDeleteLocator && (
                       <button
                         type="button"
@@ -623,6 +643,15 @@ export function MarbeteDigitalView({
                   >
                     {isEmptyLocator ? 'Localizador vacío' : `SKU ${locator.sku}`}
                   </p>
+                  {!isEmptyLocator && (
+                    <p
+                      className={`text-xs sm:text-sm mt-1 leading-snug break-words ${
+                        locator.descripcion ? 'text-slate-200 font-medium' : 'text-slate-400 italic'
+                      }`}
+                    >
+                      {locator.descripcion || 'Sin descripción de producto'}
+                    </p>
+                  )}
                 </div>
 
                 {isEmptyLocator ? (
@@ -715,6 +744,15 @@ export function MarbeteDigitalView({
                             <p className="font-mono text-sm font-bold break-all leading-snug">
                               {sib.sku}
                             </p>
+                            {sib.descripcion && (
+                              <p
+                                className={`text-xs leading-snug break-words ${
+                                  isActive ? 'text-slate-200' : 'text-slate-600'
+                                }`}
+                              >
+                                {sib.descripcion}
+                              </p>
+                            )}
                             {(sib.talla || sib.lote || sibExp.status !== 'ok') && (
                               <div
                                 className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-snug ${
@@ -747,53 +785,91 @@ export function MarbeteDigitalView({
                 </div>
               )}
 
-              {/* Datos secundarios compactos */}
-              <div className="px-5 py-3.5 sm:px-6 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs sm:text-sm text-slate-600">
-                <div>
-                  <span className="text-slate-400">Responsable: </span>
-                  <span className="font-semibold text-slate-900">
-                    {locator.responsableFijo || 'Sin asignar'}
-                  </span>
-                </div>
-
-                {locator.lote && (
-                  <div>
-                    <span className="text-slate-400">Lote: </span>
-                    <span className="font-mono font-semibold text-slate-900">{locator.lote}</span>
-                  </div>
-                )}
-
-                {locator.talla && (
-                  <div>
-                    <span className="text-slate-400">Talla: </span>
-                    <span className="font-mono font-semibold text-slate-900">{locator.talla}</span>
-                  </div>
-                )}
-
-                {locator.caducidad && (
-                  <div>
-                    <span className="text-slate-400">Caducidad: </span>
-                    <span
-                      className={`font-mono font-semibold tabular-nums ${
-                        expirationInfo?.status === 'expired'
-                          ? 'text-rose-700'
-                          : expirationInfo?.status === 'soon'
-                            ? 'text-amber-700'
-                            : 'text-slate-900'
+              {/* Datos del producto y ubicación */}
+              <div className="px-5 py-3.5 sm:px-6 space-y-3 text-xs sm:text-sm text-slate-600">
+                <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5 pb-2.5 border-b border-slate-100">
+                  <div className="min-w-0 flex-1">
+                    <span className="text-slate-400 block text-xs">
+                      Descripción del producto
+                    </span>
+                    <p
+                      className={`mt-0.5 leading-relaxed break-words ${
+                        locator.descripcion
+                          ? 'font-medium text-slate-900'
+                          : 'text-slate-400 italic'
                       }`}
                     >
-                      {locator.caducidad}
-                      {expirationInfo && expirationInfo.status !== 'ok'
-                        ? ` · ${expirationInfo.label}`
-                        : ''}
+                      {locator.descripcion || 'Sin descripción registrada'}
+                    </p>
+                  </div>
+                  {!locator.descripcion && canEditLocators && onEditLocator && (
+                    <button
+                      type="button"
+                      onClick={() => onEditLocator(locator)}
+                      className="text-xs font-semibold text-blue-700 hover:underline shrink-0 cursor-pointer"
+                    >
+                      + Agregar descripción
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+                  <div>
+                    <span className="text-slate-400">Responsable: </span>
+                    <span className="font-semibold text-slate-900">
+                      {locator.responsableFijo || 'Sin asignar'}
                     </span>
                   </div>
-                )}
+
+                  {locator.lote && (
+                    <div>
+                      <span className="text-slate-400">Lote: </span>
+                      <span className="font-mono font-semibold text-slate-900">{locator.lote}</span>
+                    </div>
+                  )}
+
+                  {locator.talla && (
+                    <div>
+                      <span className="text-slate-400">Talla: </span>
+                      <span className="font-mono font-semibold text-slate-900">{locator.talla}</span>
+                    </div>
+                  )}
+
+                  {locator.caducidad && (
+                    <div>
+                      <span className="text-slate-400">Caducidad: </span>
+                      <span
+                        className={`font-mono font-semibold tabular-nums ${
+                          expirationInfo?.status === 'expired'
+                            ? 'text-rose-700'
+                            : expirationInfo?.status === 'soon'
+                              ? 'text-amber-700'
+                              : 'text-slate-900'
+                        }`}
+                      >
+                        {locator.caducidad}
+                        {expirationInfo && expirationInfo.status !== 'ok'
+                          ? ` · ${expirationInfo.label}`
+                          : ''}
+                      </span>
+                    </div>
+                  )}
+                </div>
               </div>
 
-              {locator.descripcion && (
-                <div className="px-5 pb-4 pt-3 sm:px-6 border-t border-slate-100 text-xs sm:text-sm text-slate-600 leading-relaxed">
-                  {locator.descripcion}
+              {currentUser && !isEmptyLocator && onRelocateLocator && (
+                <div className="px-5 py-3 sm:px-6 border-t border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-xs text-slate-500">
+                    ¿Mover este producto a otra ubicación?
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onRelocateLocator(locator)}
+                    className="min-h-[40px] px-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-xs sm:text-sm font-semibold flex items-center gap-2 cursor-pointer shrink-0"
+                  >
+                    <ArrowLeftRight className="w-4 h-4 text-blue-700" />
+                    <span>Cambiar de localizador</span>
+                  </button>
                 </div>
               )}
             </motion.section>
@@ -816,7 +892,9 @@ export function MarbeteDigitalView({
                       Modo consulta
                     </h2>
                     <p className="text-sm text-slate-600 leading-relaxed">
-                      Inicia sesión para descontar piezas o editar este localizador.
+                      {isApkMode
+                        ? 'Inicia sesión para descontar piezas o editar este localizador.'
+                        : 'En navegador solo pueden iniciar sesión usuarios especiales. Los pickers deben usar la app instalada (APK).'}
                     </p>
                   </div>
 

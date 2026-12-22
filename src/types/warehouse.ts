@@ -302,3 +302,54 @@ export interface SupabaseUsageMetrics {
   usageUpdatedAt: string | null;
   collectedAt: string;
 }
+
+export type DestinationLocatorStatus = 'empty' | 'zero_stock' | 'has_stock';
+
+export interface DestinationLocatorSkuSummary {
+  id: string;
+  sku: string;
+  lote: string;
+  talla: string;
+  saldoActual: number;
+  responsableFijo: string;
+}
+
+export interface DestinationLocatorCheck {
+  ubicacion: string;
+  rack: RackLetter;
+  status: DestinationLocatorStatus;
+  totalSaldo: number;
+  skus: DestinationLocatorSkuSummary[];
+}
+
+export type RelocateProductMode = 'move' | 'swap';
+
+export interface RelocateProductInput {
+  sourceId: string;
+  destUbicacion: string;
+  mode: RelocateProductMode;
+}
+
+export interface RelocateProductResult {
+  movedLocator: Locator;
+  swappedLocators: Locator[];
+  originUbicacion: string;
+  destUbicacion: string;
+  mode: RelocateProductMode;
+  alertTriggered: boolean;
+}
+
+export interface PickerProductSearchResult {
+  id: string;
+  ubicacion: string;
+  rack: RackLetter;
+  sku: string;
+  lote: string;
+  caducidad: string;
+  talla: string;
+  saldoActual: number;
+  responsableFijo: string;
+  descripcion: string;
+}
+
+

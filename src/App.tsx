@@ -30,6 +30,7 @@ import {
   type LoginInput,
   type QrFabPosition,
   type RackLetter,
+  type RelocateProductInput,
   type SnackbarMessage,
   type UpdateLocatorInput,
   type UpdateUserInput,
@@ -59,6 +60,7 @@ import {
 import { AuthScreen } from './components/AuthScreen';
 import { BatchQrPrintSheet } from './components/BatchQrPrintSheet';
 import { BentoSummary, type RackStockFilterPreset } from './components/BentoSummary';
+import { BlockingRelocationAlertModal } from './components/BlockingRelocationAlertModal';
 import { CsvImportModal } from './components/CsvImportModal';
 import { DeleteLocatorModal } from './components/DeleteLocatorModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -75,6 +77,7 @@ import { QrPreviewSheet } from './components/QrPreviewSheet';
 import { QrScannerSheet } from './components/QrScannerSheet';
 import { RackListView } from './components/RackListView';
 import { RangeLocatorModal, type RangeModalMode } from './components/RangeLocatorModal';
+import { RelocateProductModal } from './components/RelocateProductModal';
 import { SnackbarHost } from './components/SnackbarHost';
 import { TeamAndProfileView } from './components/TeamAndProfileView';
 import { Popover } from './components/ui/Primitives';
@@ -105,6 +108,35 @@ function readLocalFabPosition(uid: string): QrFabPosition | null {
 function writeLocalFabPosition(uid: string, pos: QrFabPosition): void {
   try {
     window.localStorage.setItem(getFabStorageKey(uid), JSON.stringify(pos));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function getAckRelocateAlertsKey(uid: string): string {
+  return `marbete_ack_relocate_alerts_v1_${uid}`;
+}
+
+function readAckRelocateAlertIds(uid: string): Set<string> {
+  try {
+    const raw = window.localStorage.getItem(getAckRelocateAlertsKey(uid));
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.map((item) => String(item)).filter(Boolean));
+  } catch {
+    return new Set();
+  }
+}
+
+function markRelocateAlertAcknowledged(uid: string, eventId: string): void {
+  try {
+    const current = Array.from(readAckRelocateAlertIds(uid));
+    if (!current.includes(eventId)) {
+      current.push(eventId);
+    }
+    const trimmed = current.slice(-200);
+    window.localStorage.setItem(getAckRelocateAlertsKey(uid), JSON.stringify(trimmed));
   } catch {
     // ignore storage quota errors
   }
@@ -162,6 +194,8 @@ function WarehouseWorkspace() {
   const [snackbars, setSnackbars] = useState<SnackbarMessage[]>([]);
   const [hasResponsibilities, setHasResponsibilities] = useState(false);
   const [activityToasts, setActivityToasts] = useState<ActivityToastItem[]>([]);
+  const [blockingAlerts, setBlockingAlerts] = useState<WarehouseActivityEvent[]>([]);
+  const [relocatingLocator, setRelocatingLocator] = useState<Locator | null>(null);
   const [marbeteDirtyState, setMarbeteDirtyState] = useState({
     hasUnsavedDiscount: false,
     hasUnsavedAdjustment: false,
@@ -353,6 +387,29 @@ function WarehouseWorkspace() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
+  const enqueueBlockingAlert = useCallback(
+    (user: UserProfile, ev: WarehouseActivityEvent) => {
+      if (ev.actorUid && ev.actorUid === user.uid) return;
+      const perms = getRolePermissions(user.role);
+      const isPersonal = isUserResponsibleForLocator(user, {
+        responsableFijo: ev.responsableFijo,
+      });
+      if (!perms.canViewAllRacks && !isPersonal) return;
+
+      const acked = readAckRelocateAlertIds(user.uid);
+      if (acked.has(ev.id)) return;
+
+      setBlockingAlerts((prev) => {
+        if (prev.some((item) => item.id === ev.id)) return prev;
+        return [...prev, ev];
+      });
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate([120, 60, 120]);
+      }
+    },
+    []
+  );
+
   const loadWorkspaceData = useCallback(
     async (user: UserProfile) => {
       const userPerms = getRolePermissions(user.role);
@@ -365,6 +422,19 @@ function WarehouseWorkspace() {
       setSummaryData(null);
       summaryStaleRef.current = false;
       missedRackDeltaWhileHiddenRef.current = false;
+      setBlockingAlerts([]);
+      setRelocatingLocator(null);
+
+      void warehouseRepository
+        .fetchPendingRelocateAlerts()
+        .then((pending) => {
+          const current = userProfileRef.current;
+          if (!current || current.uid !== user.uid) return;
+          for (const ev of pending) {
+            enqueueBlockingAlert(current, ev);
+          }
+        })
+        .catch(() => undefined);
 
       if (!userPerms.canViewAllRacks) {
         setTeamUsers([]);
@@ -388,7 +458,7 @@ function WarehouseWorkspace() {
         setSummaryLoading(false);
       }
     },
-    [isApkMode, pushSnackbar, formatErrorMessage]
+    [isApkMode, pushSnackbar, formatErrorMessage, enqueueBlockingAlert]
   );
 
   useEffect(() => {
@@ -424,6 +494,8 @@ function WarehouseWorkspace() {
         setLocators([]);
         setSummaryData(null);
         setTeamUsers([]);
+        setBlockingAlerts([]);
+        setRelocatingLocator(null);
         return;
       }
       void warehouseRepository
@@ -467,6 +539,8 @@ function WarehouseWorkspace() {
     setLocators([]);
     setSummaryData(null);
     setTeamUsers([]);
+    setBlockingAlerts([]);
+    setRelocatingLocator(null);
     const emptySet = new Set<RackLetter>();
     loadedRacksRef.current = emptySet;
     setLoadedRacks(emptySet);
@@ -594,11 +668,9 @@ function WarehouseWorkspace() {
     };
   }, [userProfile, permissions]);
 
-  // Paso 3: Canal único Realtime de eventos de actividad (0 consultas extra por evento)
+  // Canal único Realtime de eventos de actividad (0 consultas extra por evento)
   useEffect(() => {
     if (!userProfile || !permissions) return;
-    const canListen = permissions.canViewAllRacks || hasResponsibilities;
-    if (!canListen) return;
 
     const unsubscribe = warehouseRepository.subscribeActivityEvents((ev) => {
       const currentUser = userProfileRef.current;
@@ -606,6 +678,16 @@ function WarehouseWorkspace() {
       if (ev.actorUid && ev.actorUid === currentUser.uid) return;
 
       summaryStaleRef.current = true;
+
+      if (ev.eventType === 'relocate_alert') {
+        enqueueBlockingAlert(currentUser, ev);
+        return;
+      }
+
+      if (!permissions.canViewAllRacks && !hasResponsibilities) {
+        return;
+      }
+
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
         missedRackDeltaWhileHiddenRef.current = true;
         return;
@@ -625,7 +707,7 @@ function WarehouseWorkspace() {
     return () => {
       unsubscribe();
     };
-  }, [userProfile, permissions, hasResponsibilities, pushActivityToast]);
+  }, [userProfile, permissions, hasResponsibilities, pushActivityToast, enqueueBlockingAlert]);
 
   // Refrescar resumen ligero (~1.5 KB) al volver a la pestaña Resumen si hubo cambios mientras estaba pausado
   useEffect(() => {
@@ -1259,6 +1341,71 @@ function WarehouseWorkspace() {
     });
   }, []);
 
+  const handleRelocateProduct = useCallback(
+    async (input: RelocateProductInput) => {
+      const result = await warehouseRepository.relocateProduct(input);
+      summaryStaleRef.current = true;
+
+      const updatedItems = [result.movedLocator, ...result.swappedLocators];
+      const updatedMap = new Map(updatedItems.map((item) => [item.id, item]));
+      setLocators((prev) => {
+        if (prev.length === 0) return prev;
+        const next = prev
+          .filter((item) => result.movedLocator.id === input.sourceId || item.id !== input.sourceId)
+          .map((item) => updatedMap.get(item.id) ?? item);
+        for (const item of updatedItems) {
+          const rackLoaded =
+            allRacksLoadedRef.current || loadedRacksRef.current.has(item.rack);
+          if (rackLoaded && !next.some((existing) => existing.id === item.id)) {
+            next.push(item);
+          }
+        }
+        return next.sort(compareLocators);
+      });
+
+      if (allRacksLoadedRef.current || loadedRacksRef.current.has(result.movedLocator.rack)) {
+        void ensureRackLoaded(result.movedLocator.rack, true, true);
+      }
+
+      setActiveMarbeteId(result.movedLocator.id);
+      setMarbeteDirtyState({ hasUnsavedDiscount: false, hasUnsavedAdjustment: false });
+      window.history.replaceState({}, '', buildLocatorAppHref(result.movedLocator.id));
+      setMarbeteRefreshTick((t) => t + 1);
+
+      if (result.mode === 'swap') {
+        pushSnackbar(
+          'success',
+          `Intercambio completado: ${result.originUbicacion} ↔ ${result.destUbicacion}.`
+        );
+      } else if (result.alertTriggered) {
+        pushSnackbar(
+          'info',
+          `Producto movido a ${result.destUbicacion}. Se envió alerta al responsable y usuarios especiales.`
+        );
+      } else {
+        pushSnackbar(
+          'success',
+          `${result.movedLocator.sku} movido de ${result.originUbicacion} a ${result.destUbicacion}.`
+        );
+      }
+    },
+    [ensureRackLoaded, pushSnackbar]
+  );
+
+  const handleAcknowledgeBlockingAlert = useCallback(
+    (eventId: string, openUbicacion?: string) => {
+      const currentUser = userProfileRef.current;
+      if (currentUser) {
+        markRelocateAlertAcknowledged(currentUser.uid, eventId);
+      }
+      setBlockingAlerts((prev) => prev.filter((item) => item.id !== eventId));
+      if (openUbicacion) {
+        handleScanLocatorRef(openUbicacion);
+      }
+    },
+    [handleScanLocatorRef]
+  );
+
   if (!authReady) {
     return (
       <div className="min-h-screen warehouse-mesh p-4 sm:p-8" aria-busy="true" aria-label="Cargando aplicación">
@@ -1302,6 +1449,8 @@ function WarehouseWorkspace() {
       qrLocator ||
       batchQrLocators ||
       locatorPendingDelete ||
+      relocatingLocator ||
+      blockingAlerts.length > 0 ||
       switchModalState
   );
 
@@ -1316,15 +1465,20 @@ function WarehouseWorkspace() {
             permissions={permissions}
             backLabel={permissions?.canViewRack ? 'Racks' : 'Escáner'}
             onBackToWorkspace={userProfile ? handleCloseMarbete : undefined}
-            onRequestLogin={() => setShowLoginForMarbete(true)}
+            onRequestLogin={() => {
+              setAuthError(null);
+              setShowLoginForMarbete(true);
+            }}
             onOpenScanner={userProfile ? () => setScannerOpen(true) : undefined}
             hideScannerButton={isApkMode}
+            isApkMode={isApkMode}
             onEditLocator={permissions?.canEditLocators ? handleOpenEdit : undefined}
             onDuplicateLocator={permissions?.canCreateLocators ? handleDuplicateLocator : undefined}
             onAddSkuAtLocation={
               permissions?.canCreateLocators ? handleOpenAddSkuAtLocation : undefined
             }
             onSelectSiblingLocator={handleSelectSiblingLocator}
+            onRelocateLocator={userProfile ? (loc) => setRelocatingLocator(loc) : undefined}
             onDeleteLocator={permissions?.canDeleteLocators ? handleRequestDeleteLocator : undefined}
             onShowQr={permissions?.canGenerateQr ? (loc) => setQrLocator(loc) : undefined}
             onLocatorUpdated={handleMarbeteLocatorUpdated}
@@ -1383,6 +1537,16 @@ function WarehouseWorkspace() {
           onNotify={(text) => pushSnackbar('info', text)}
         />
 
+        {userProfile && (
+          <RelocateProductModal
+            locator={relocatingLocator}
+            currentUser={userProfile}
+            onClose={() => setRelocatingLocator(null)}
+            onCheckDestination={(dest) => warehouseRepository.checkRelocateDestination(dest)}
+            onConfirmRelocate={handleRelocateProduct}
+          />
+        )}
+
         <SnackbarHost messages={snackbars} onDismiss={dismissSnackbar} />
 
         {userProfile && (
@@ -1391,6 +1555,13 @@ function WarehouseWorkspace() {
             onDismiss={dismissActivityToast}
             onOpenLocation={handleScanLocatorRef}
             onOpenRack={permissions?.canViewRack ? handleOpenRackFromNotification : undefined}
+          />
+        )}
+
+        {userProfile && (
+          <BlockingRelocationAlertModal
+            alerts={blockingAlerts}
+            onAcknowledge={handleAcknowledgeBlockingAlert}
           />
         )}
       </>
@@ -1405,7 +1576,12 @@ function WarehouseWorkspace() {
         isApkMode={isApkMode}
         onFetchPickers={() => warehouseRepository.fetchPickerLoginOptions()}
         onBackToMarbete={
-          activeMarbeteId ? () => setShowLoginForMarbete(false) : undefined
+          activeMarbeteId
+            ? () => {
+                setAuthError(null);
+                setShowLoginForMarbete(false);
+              }
+            : undefined
         }
       />
     );
@@ -1573,6 +1749,7 @@ function WarehouseWorkspace() {
                   user={userProfile}
                   hideScannerButton={isApkMode}
                   onOpenScanner={() => setScannerOpen(true)}
+                  onSearchProducts={(q) => warehouseRepository.searchProductsForPicker(q)}
                 />
               )}
 
@@ -1806,6 +1983,11 @@ function WarehouseWorkspace() {
         onDismiss={dismissActivityToast}
         onOpenLocation={handleScanLocatorRef}
         onOpenRack={permissions.canViewRack ? handleOpenRackFromNotification : undefined}
+      />
+
+      <BlockingRelocationAlertModal
+        alerts={blockingAlerts}
+        onAcknowledge={handleAcknowledgeBlockingAlert}
       />
     </>
   );

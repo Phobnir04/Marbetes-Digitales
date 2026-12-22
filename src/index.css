@@ -186,9 +186,29 @@ input[type="range"].warehouse-slider::-moz-range-thumb {
     max-width: 98.5mm !important;
     max-height: 98.5mm !important;
   }
+
+  .zebra-15x10-qr-box {
+    width: var(--qr-mm, 56mm) !important;
+    height: var(--qr-mm, 56mm) !important;
+    max-width: 95mm !important;
+    max-height: 95mm !important;
+  }
+
+  .zebra-15x10-qr-panel {
+    width: var(--qr-panel-mm, 78mm) !important;
+  }
 }
 
 .zebra-10x15-qr-box {
   width: var(--qr-pct, 82%);
   max-width: 100%;
+}
+
+.zebra-15x10-qr-box {
+  width: var(--qr-pct, 37.3%);
+  max-width: 100%;
+}
+
+.zebra-15x10-qr-panel {
+  width: var(--qr-panel-pct, 52%);
 }

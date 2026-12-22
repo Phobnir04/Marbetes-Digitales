@@ -114,11 +114,13 @@ export function LocatorCard({ ubicacion, items, onOpenMarbete, index }: LocatorC
             {exp.status === 'soon' && <Badge tone="warning">{exp.label}</Badge>}
           </div>
 
-          {locator.descripcion && (
-            <p className="text-xs sm:text-sm text-slate-600 leading-snug break-words">
-              {locator.descripcion}
-            </p>
-          )}
+          <p
+            className={`text-xs sm:text-sm leading-snug break-words ${
+              locator.descripcion ? 'text-slate-700 font-medium' : 'text-slate-400 italic'
+            }`}
+          >
+            {locator.descripcion || 'Sin descripción de producto'}
+          </p>
 
           {(metaParts.length > 0 || locator.responsableFijo) && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500 leading-relaxed">
@@ -245,11 +247,13 @@ export function LocatorCard({ ubicacion, items, onOpenMarbete, index }: LocatorC
                   {exp.status === 'expired' && <Badge tone="danger">{exp.label}</Badge>}
                   {exp.status === 'soon' && <Badge tone="warning">{exp.label}</Badge>}
                 </div>
-                {locator.descripcion && (
-                  <p className="text-xs text-slate-600 leading-snug break-words mt-0.5">
-                    {locator.descripcion}
-                  </p>
-                )}
+                <p
+                  className={`text-xs leading-snug break-words mt-0.5 ${
+                    locator.descripcion ? 'text-slate-700' : 'text-slate-400 italic'
+                  }`}
+                >
+                  {locator.descripcion || 'Sin descripción de producto'}
+                </p>
                 {metaParts.length > 0 && (
                   <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-slate-500 mt-0.5">
                     {metaParts.map((part) => (

@@ -11,14 +11,18 @@ import type {
   CreateUserInput,
   DeleteLocatorRangeInput,
   DeleteLocatorRangeResult,
+  DestinationLocatorCheck,
   Locator,
   LocatorMovement,
   LocatorRealtimeDelta,
   LoginInput,
   MarbeteData,
   PickerLoginOption,
+  PickerProductSearchResult,
   QrFabPosition,
   RackLetter,
+  RelocateProductInput,
+  RelocateProductResult,
   SessionStatus,
   SupabaseUsageMetrics,
   UpdateLocatorInput,
@@ -103,6 +107,14 @@ export interface IWarehouseRepository {
   checkHasResponsibilities(): Promise<boolean>;
 
   subscribeActivityEvents(onEvent: (event: WarehouseActivityEvent) => void): () => void;
+
+  checkRelocateDestination(destUbicacion: string): Promise<DestinationLocatorCheck>;
+
+  relocateProduct(input: RelocateProductInput): Promise<RelocateProductResult>;
+
+  fetchPendingRelocateAlerts(): Promise<WarehouseActivityEvent[]>;
+
+  searchProductsForPicker(query: string): Promise<PickerProductSearchResult[]>;
 
   fetchSupabaseUsageMetrics(): Promise<SupabaseUsageMetrics>;
 }

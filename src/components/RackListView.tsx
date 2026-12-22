@@ -201,17 +201,19 @@ export function RackListView({
   const autocompleteOptions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return [];
-    const results: { key: string; label: string; sub: string; value: string }[] = [];
+    const results: { key: string; label: string; desc?: string; sub: string; value: string }[] = [];
     for (const loc of rackScopedLocators) {
       if (
         loc.ubicacion.toLowerCase().includes(q) ||
         loc.sku.toLowerCase().includes(q) ||
+        loc.descripcion.toLowerCase().includes(q) ||
         loc.responsableFijo.toLowerCase().includes(q)
       ) {
         const empty = isLocatorEmpty(loc);
         results.push({
           key: loc.id,
           label: empty ? `${loc.ubicacion} · Vacío` : `${loc.ubicacion} · ${loc.sku}`,
+          desc: loc.descripcion.trim() || undefined,
           sub: empty ? 'Sin SKU' : `${loc.saldoActual} pzs`,
           value: loc.ubicacion,
         });
@@ -514,7 +516,7 @@ export function RackListView({
               setSearchQuery(e.target.value);
               setShowSuggestions(true);
             }}
-            placeholder="Buscar ubicación, SKU, lote o responsable..."
+            placeholder="Buscar ubicación, SKU, descripción, lote o responsable..."
             className="w-full min-h-[48px] pl-11 pr-10 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
           />
           {searchQuery && (
@@ -541,7 +543,16 @@ export function RackListView({
                   }}
                   className="w-full min-h-[44px] px-3 py-2 rounded-xl text-left hover:bg-blue-50 flex items-center justify-between gap-2 cursor-pointer"
                 >
-                  <span className="font-mono text-sm font-bold text-slate-900">{opt.label}</span>
+                  <div className="min-w-0">
+                    <span className="font-mono text-sm font-bold text-slate-900 block">
+                      {opt.label}
+                    </span>
+                    {opt.desc && (
+                      <span className="text-xs text-slate-500 block break-words">
+                        {opt.desc}
+                      </span>
+                    )}
+                  </div>
                   <span className="text-xs text-slate-500 font-mono shrink-0">{opt.sub}</span>
                 </button>
               ))}

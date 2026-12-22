@@ -105,6 +105,14 @@ export function DeleteLocatorModal({
                     {locator.responsableFijo || 'Sin asignar'}
                   </p>
                 </div>
+                {locator.descripcion && (
+                  <div className="col-span-2 pt-2 border-t border-slate-200/80">
+                    <p className="text-slate-500">Descripción del producto</p>
+                    <p className="text-slate-800 break-words mt-0.5">
+                      {locator.descripcion}
+                    </p>
+                  </div>
+                )}
               </div>
             )}
 

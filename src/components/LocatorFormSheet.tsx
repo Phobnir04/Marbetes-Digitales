@@ -345,12 +345,24 @@ export function LocatorFormSheet({
   ]);
 
   const skuSuggestions = useMemo(() => {
-    const set = new Set<string>();
-    existingLocators.forEach((l) => set.add(l.sku));
+    const map = new Map<string, string>();
+    for (const l of existingLocators) {
+      if (!l.sku.trim()) continue;
+      const prev = map.get(l.sku) ?? '';
+      if (!prev && l.descripcion.trim()) {
+        map.set(l.sku, l.descripcion.trim());
+      } else if (!map.has(l.sku)) {
+        map.set(l.sku, '');
+      }
+    }
     const q = sku.trim().toLowerCase();
-    return Array.from(set)
-      .filter((s) => !q || s.toLowerCase().includes(q))
-      .slice(0, 6);
+    return Array.from(map.entries())
+      .filter(
+        ([code, desc]) =>
+          !q || code.toLowerCase().includes(q) || desc.toLowerCase().includes(q)
+      )
+      .slice(0, 6)
+      .map(([code, desc]) => ({ sku: code, descripcion: desc }));
   }, [existingLocators, sku]);
 
   const responsableSuggestions = useMemo(() => {
@@ -727,16 +739,26 @@ export function LocatorFormSheet({
                       <div className="absolute left-0 right-0 top-[76px] z-30 bg-white rounded-2xl border border-slate-200 shadow-lg p-1.5">
                         {skuSuggestions.map((item) => (
                           <button
-                            key={item}
+                            key={item.sku}
                             type="button"
                             onMouseDown={(e) => {
                               e.preventDefault();
-                              setSku(item);
+                              setSku(item.sku);
+                              if (!descripcion.trim() && item.descripcion) {
+                                setDescripcion(item.descripcion);
+                              }
                               setShowSkuSuggestions(false);
                             }}
-                            className="w-full min-h-[40px] px-3 py-1.5 rounded-xl text-left font-mono text-sm text-slate-800 hover:bg-blue-50 cursor-pointer"
+                            className="w-full min-h-[40px] px-3 py-1.5 rounded-xl text-left hover:bg-blue-50 cursor-pointer"
                           >
-                            {item}
+                            <span className="font-mono text-sm font-semibold text-slate-900 block">
+                              {item.sku}
+                            </span>
+                            {item.descripcion && (
+                              <span className="text-xs text-slate-500 block break-words">
+                                {item.descripcion}
+                              </span>
+                            )}
                           </button>
                         ))}
                       </div>
@@ -800,6 +822,26 @@ export function LocatorFormSheet({
                       </p>
                     )}
                   </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="loc-desc" className="text-sm font-semibold text-slate-800">
+                      Descripción del producto
+                    </label>
+                    <span className="text-xs font-mono text-slate-400 tabular-nums">
+                      {descripcion.length}/{BLUEPRINT_LIMITS.DESCRIPCION_MAX}
+                    </span>
+                  </div>
+                  <textarea
+                    id="loc-desc"
+                    rows={2}
+                    maxLength={BLUEPRINT_LIMITS.DESCRIPCION_MAX}
+                    value={descripcion}
+                    onChange={(e) => setDescripcion(e.target.value)}
+                    placeholder="Nombre o descripción del producto (ej. Playera algodón cuello redondo negra)"
+                    className="w-full px-4 py-3 rounded-xl border border-slate-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-600/20 resize-none"
+                  />
                 </div>
 
                 <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/90 space-y-3">
@@ -1026,26 +1068,6 @@ export function LocatorFormSheet({
                   {showError('talla') && (
                     <p className="text-xs font-medium text-rose-600">{effectiveErrors.talla}</p>
                   )}
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <label htmlFor="loc-desc" className="text-sm font-semibold text-slate-800">
-                      Descripción
-                    </label>
-                    <span className="text-xs font-mono text-slate-400 tabular-nums">
-                      {descripcion.length}/{BLUEPRINT_LIMITS.DESCRIPCION_MAX}
-                    </span>
-                  </div>
-                  <textarea
-                    id="loc-desc"
-                    rows={2}
-                    maxLength={BLUEPRINT_LIMITS.DESCRIPCION_MAX}
-                    value={descripcion}
-                    onChange={(e) => setDescripcion(e.target.value)}
-                    placeholder="Ej. Playera algodón cuello redondo negra"
-                    className="w-full px-4 py-3 rounded-xl border border-slate-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-600/20 resize-none"
-                  />
                 </div>
               </div>
 

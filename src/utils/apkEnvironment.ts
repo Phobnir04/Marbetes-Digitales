@@ -1,4 +1,5 @@
-const APK_QUERY_OVERRIDE_KEY = 'marbete_apk_mode_override';
+const TWA_REFERRER_KEY = 'marbete_twa_referrer_detected';
+const LEGACY_APK_OVERRIDE_KEY = 'marbete_apk_mode_override';
 
 export type RuntimeEnv = 'apk' | 'browser';
 
@@ -6,21 +7,9 @@ export function detectApkEnvironment(): boolean {
   if (typeof window === 'undefined') return false;
 
   try {
-    const params = new URLSearchParams(window.location.search);
-    const apkParam = params.get('apk');
-    if (apkParam === '1') {
-      window.sessionStorage.setItem(APK_QUERY_OVERRIDE_KEY, '1');
-      return true;
-    }
-    if (apkParam === '0') {
-      window.sessionStorage.removeItem(APK_QUERY_OVERRIDE_KEY);
-      return false;
-    }
-    if (window.sessionStorage.getItem(APK_QUERY_OVERRIDE_KEY) === '1') {
-      return true;
-    }
+    window.sessionStorage.removeItem(LEGACY_APK_OVERRIDE_KEY);
   } catch {
-    // ignore storage/search errors
+    // ignore storage errors
   }
 
   const isStandalone =
@@ -29,22 +18,26 @@ export function detectApkEnvironment(): boolean {
     window.matchMedia('(display-mode: minimal-ui)').matches ||
     (window.navigator as unknown as { standalone?: boolean }).standalone === true;
 
-  const isAndroidTwa =
+  const hasAndroidTwaReferrer =
     typeof document !== 'undefined' &&
     document.referrer.toLowerCase().startsWith('android-app://');
 
-  if (isAndroidTwa) {
-    try {
-      window.sessionStorage.setItem(APK_QUERY_OVERRIDE_KEY, '1');
-    } catch {
-      // ignore storage errors
+  let persistedTwaSession = false;
+  try {
+    if (hasAndroidTwaReferrer) {
+      window.sessionStorage.setItem(TWA_REFERRER_KEY, '1');
+      persistedTwaSession = true;
+    } else {
+      persistedTwaSession = window.sessionStorage.getItem(TWA_REFERRER_KEY) === '1';
     }
+  } catch {
+    persistedTwaSession = hasAndroidTwaReferrer;
   }
 
   const ua = window.navigator.userAgent || '';
   const isAndroidWebView = /Android/i.test(ua) && /;\s*wv\)/i.test(ua);
 
-  return isStandalone || isAndroidTwa || isAndroidWebView;
+  return isStandalone || hasAndroidTwaReferrer || persistedTwaSession || isAndroidWebView;
 }
 
 export function getRuntimeEnv(): RuntimeEnv {

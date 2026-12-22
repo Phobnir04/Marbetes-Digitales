@@ -1211,6 +1211,29 @@ export function RangeLocatorModal({
                     </div>
                   </div>
 
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="range-sku-desc"
+                        className="text-sm font-semibold text-slate-800"
+                      >
+                        Descripción del producto (opcional)
+                      </label>
+                      <span className="text-xs font-mono text-slate-400 tabular-nums">
+                        {descripcion.length}/{BLUEPRINT_LIMITS.DESCRIPCION_MAX}
+                      </span>
+                    </div>
+                    <input
+                      id="range-sku-desc"
+                      type="text"
+                      maxLength={BLUEPRINT_LIMITS.DESCRIPCION_MAX}
+                      value={descripcion}
+                      onChange={(e) => setDescripcion(e.target.value)}
+                      placeholder="Nombre o descripción del producto"
+                      className="w-full min-h-[46px] px-4 rounded-xl border border-slate-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                    />
+                  </div>
+
                   <div className="space-y-1.5 relative">
                     <label
                       htmlFor="range-sku-resp"
@@ -1319,24 +1342,6 @@ export function RangeLocatorModal({
                       />
                     </div>
                   )}
-
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="range-sku-desc"
-                      className="text-xs font-semibold text-slate-700"
-                    >
-                      Descripción / nota (opcional)
-                    </label>
-                    <input
-                      id="range-sku-desc"
-                      type="text"
-                      maxLength={BLUEPRINT_LIMITS.DESCRIPCION_MAX}
-                      value={descripcion}
-                      onChange={(e) => setDescripcion(e.target.value)}
-                      placeholder="Ej. Tarima completa nivel 1"
-                      className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-600/20"
-                    />
-                  </div>
 
                   <label className="flex items-start gap-3 p-3 rounded-xl border border-slate-200 bg-slate-50/70 cursor-pointer">
                     <input

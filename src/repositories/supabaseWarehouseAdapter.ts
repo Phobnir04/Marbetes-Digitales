@@ -1,3 +1,4 @@
+import { detectApkEnvironment } from '../utils/apkEnvironment';
 import {
   clearSessionToken,
   getStoredSessionToken,
@@ -23,15 +24,21 @@ import {
   type CreateUserInput,
   type DeleteLocatorRangeInput,
   type DeleteLocatorRangeResult,
+  type DestinationLocatorCheck,
+  type DestinationLocatorSkuSummary,
+  type DestinationLocatorStatus,
   type Locator,
   type LocatorMovement,
   type LocatorRealtimeDelta,
   type LoginInput,
   type MarbeteData,
   type PickerLoginOption,
+  type PickerProductSearchResult,
   type QrFabPosition,
   type RackLetter,
   type RackSummaryBucket,
+  type RelocateProductInput,
+  type RelocateProductResult,
   type SessionStatus,
   type SupabaseUsageMetrics,
   type UpdateLocatorInput,
@@ -223,6 +230,10 @@ function mapSupabaseActivityEvent(rawInput: unknown): WarehouseActivityEvent {
       summary = `Responsable asignado en ${target}`;
     } else if (eventType === 'assign_sku_range') {
       summary = `SKU ${sku || 'asignado'} por rango en ${target}`;
+    } else if (eventType === 'relocate_alert') {
+      summary = `Cambio de localizador sin autorización en ${target}${sku ? ` (${sku})` : ''}`;
+    } else if (eventType === 'relocate') {
+      summary = `Producto reubicado hacia ${target}${sku ? ` (${sku})` : ''}`;
     } else {
       summary = `Cambio en ${target}`;
     }
@@ -425,6 +436,16 @@ async function requireAuthorizedAuth(
   return session;
 }
 
+const PICKER_BROWSER_LOGIN_ERROR =
+  'Los pickers solo pueden iniciar sesión desde la app instalada (APK). En el navegador únicamente pueden ingresar usuarios especiales.';
+
+async function revokeTokenSafely(token: string | null | undefined): Promise<void> {
+  if (!token) return;
+  await callSupabaseRpc<unknown>('warehouse_sessions_revoke', {
+    p_token: token,
+  }).catch(() => undefined);
+}
+
 export class SupabaseWarehouseAdapter implements IWarehouseRepository {
   async getSessionStatus(): Promise<SessionStatus> {
     const token = await getStoredSessionToken();
@@ -432,6 +453,12 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
       try {
         const verified = await verifySessionToken(token);
         if (verified) {
+          if (verified.role === 'picker' && !detectApkEnvironment()) {
+            activeSessionUser = null;
+            await clearSessionToken();
+            await revokeTokenSafely(token);
+            return { user: null, needsSetup: false };
+          }
           activeSessionUser = verified;
           return { user: verified, needsSetup: false };
         }
@@ -451,6 +478,10 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
 
     try {
       const fresh = await requireActiveUser();
+      if (fresh.role === 'picker' && !detectApkEnvironment()) {
+        activeSessionUser = null;
+        return { user: null, needsSetup: false };
+      }
       return { user: fresh, needsSetup: false };
     } catch {
       activeSessionUser = null;
@@ -471,13 +502,26 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
       p_password: password,
     });
 
+    const issuedToken =
+      typeof sessionRes?.token === 'string' && sessionRes.token.length > 0
+        ? sessionRes.token
+        : null;
+
     const user = mapSupabaseUser(sessionRes?.user);
     if (!user.active) {
+      await revokeTokenSafely(issuedToken);
       throw new Error('Tu cuenta está desactivada. Contacta al Supervisor.');
     }
 
-    if (typeof sessionRes?.token === 'string' && sessionRes.token.length > 0) {
-      await saveSessionToken(sessionRes.token);
+    if (user.role === 'picker' && !detectApkEnvironment()) {
+      activeSessionUser = null;
+      await clearSessionToken();
+      await revokeTokenSafely(issuedToken);
+      throw new Error(PICKER_BROWSER_LOGIN_ERROR);
+    }
+
+    if (issuedToken) {
+      await saveSessionToken(issuedToken);
     }
 
     activeSessionUser = user;
@@ -1511,6 +1555,174 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
       active = false;
       void supabase.removeChannel(channel);
     };
+  }
+
+  async checkRelocateDestination(destUbicacion: string): Promise<DestinationLocatorCheck> {
+    const { token } = await requireSessionAuth();
+    const normalized = normalizeUbicacion(destUbicacion);
+    if (!UBICACION_REGEX.test(normalized)) {
+      throw new Error('Ingresa un localizador de destino válido (ej. A-01-1).');
+    }
+
+    const raw = await callSupabaseRpc<Record<string, unknown>>(
+      'warehouse_locators_destination_check',
+      {
+        p_token: token,
+        p_ubicacion: normalized,
+      }
+    );
+
+    if (!raw || typeof raw !== 'object') {
+      throw new Error('Supabase no devolvió el estado del localizador de destino.');
+    }
+
+    const rawSkus = Array.isArray(raw.skus) ? raw.skus : [];
+    const skus: DestinationLocatorSkuSummary[] = rawSkus
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+      .map((item) => ({
+        id: String(item.id ?? ''),
+        sku: String(item.sku ?? ''),
+        lote: String(item.lote ?? ''),
+        talla: String(item.talla ?? ''),
+        saldoActual: Number(item.saldo_actual ?? item.saldoActual ?? 0),
+        responsableFijo: String(item.responsable_fijo ?? item.responsableFijo ?? ''),
+      }));
+
+    const totalSaldo = Number(
+      raw.total_saldo ??
+        raw.totalSaldo ??
+        skus.reduce((acc, s) => acc + Math.max(0, s.saldoActual), 0)
+    );
+    const rawStatus = String(raw.status ?? '').trim();
+    const status: DestinationLocatorStatus =
+      rawStatus === 'has_stock' || rawStatus === 'zero_stock' || rawStatus === 'empty'
+        ? rawStatus
+        : totalSaldo > 0
+          ? 'has_stock'
+          : skus.length > 0
+            ? 'zero_stock'
+            : 'empty';
+
+    const rawRack = String(raw.rack ?? '').trim().toUpperCase();
+    const rack = isValidRackLetter(rawRack) ? rawRack : extractRackLetter(normalized);
+
+    return {
+      ubicacion: normalizeUbicacion(String(raw.ubicacion ?? normalized)),
+      rack,
+      status,
+      totalSaldo,
+      skus,
+    };
+  }
+
+  async relocateProduct(input: RelocateProductInput): Promise<RelocateProductResult> {
+    const { user, token } = await requireSessionAuth();
+    const cleanSourceId = input.sourceId.trim();
+    const normalizedDest = normalizeUbicacion(input.destUbicacion);
+    const mode = input.mode === 'swap' ? 'swap' : 'move';
+
+    if (!cleanSourceId) {
+      throw new Error('Identificador de producto inválido.');
+    }
+    if (!UBICACION_REGEX.test(normalizedDest)) {
+      throw new Error('Selecciona un localizador de destino válido (ej. A-01-1).');
+    }
+    if (user.role === 'picker' && mode === 'swap') {
+      throw new Error('Solo los usuarios especiales pueden intercambiar ubicaciones con producto.');
+    }
+
+    const raw = await callSupabaseRpc<Record<string, unknown>>(
+      'warehouse_locators_relocate',
+      {
+        p_token: token,
+        p_source_id: cleanSourceId,
+        p_dest_ubicacion: normalizedDest,
+        p_mode: mode,
+      }
+    );
+
+    if (!raw || typeof raw !== 'object' || !raw.moved_locator) {
+      const movedFallback = raw && typeof raw === 'object' ? (raw.movedLocator as unknown) : null;
+      if (!movedFallback) {
+        throw new Error('Supabase no devolvió el localizador actualizado tras el movimiento.');
+      }
+    }
+
+    const movedRaw = (raw.moved_locator ?? raw.movedLocator) as unknown;
+    const swappedRaw = Array.isArray(raw.swapped_locators)
+      ? raw.swapped_locators
+      : Array.isArray(raw.swappedLocators)
+        ? raw.swappedLocators
+        : [];
+
+    return {
+      movedLocator: mapSupabaseLocator(movedRaw, false),
+      swappedLocators: swappedRaw.map((item) => mapSupabaseLocator(item, false)),
+      originUbicacion: normalizeUbicacion(
+        String(raw.origin_ubicacion ?? raw.originUbicacion ?? '')
+      ),
+      destUbicacion: normalizeUbicacion(
+        String(raw.dest_ubicacion ?? raw.destUbicacion ?? normalizedDest)
+      ),
+      mode: String(raw.mode ?? mode) === 'swap' ? 'swap' : 'move',
+      alertTriggered: Boolean(raw.alert_triggered ?? raw.alertTriggered),
+    };
+  }
+
+  async fetchPendingRelocateAlerts(): Promise<WarehouseActivityEvent[]> {
+    const { token } = await requireSessionAuth();
+    try {
+      const raw = await callSupabaseRpc<unknown[]>('warehouse_relocate_alerts_pending', {
+        p_token: token,
+      });
+      const rows = Array.isArray(raw) ? raw : [];
+      return rows.map((row) => mapSupabaseActivityEvent(row));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        msg.includes('Could not find the function') ||
+        msg.includes('PGRST202') ||
+        msg.includes('Falta ejecutar el código SQL')
+      ) {
+        return [];
+      }
+      return [];
+    }
+  }
+
+  async searchProductsForPicker(query: string): Promise<PickerProductSearchResult[]> {
+    const cleaned = query.trim().slice(0, 80);
+    if (cleaned.length < 2) {
+      return [];
+    }
+
+    const { token } = await requireSessionAuth();
+    const raw = await callSupabaseRpc<unknown[]>('warehouse_locators_search', {
+      p_token: token,
+      p_query: cleaned,
+    });
+
+    const rows = Array.isArray(raw) ? raw : [];
+    return rows
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+      .map((row) => {
+        const ubicacion = normalizeUbicacion(String(row.ubicacion ?? ''));
+        const rawRack = String(row.rack ?? '').trim().toUpperCase();
+        const rack = isValidRackLetter(rawRack) ? rawRack : extractRackLetter(ubicacion);
+        return {
+          id: String(row.id ?? ''),
+          ubicacion,
+          rack,
+          sku: String(row.sku ?? ''),
+          lote: String(row.lote ?? ''),
+          caducidad: String(row.caducidad ?? ''),
+          talla: String(row.talla ?? ''),
+          saldoActual: Number(row.saldo_actual ?? row.saldoActual ?? 0),
+          responsableFijo: String(row.responsable_fijo ?? row.responsableFijo ?? ''),
+          descripcion: String(row.descripcion ?? ''),
+        };
+      })
+      .filter((item) => item.id && item.sku);
   }
 
   async fetchSupabaseUsageMetrics(): Promise<SupabaseUsageMetrics> {

@@ -364,6 +364,13 @@ export function BentoSummary({
                         {exp.status === 'expired' && <Badge tone="danger">{exp.label}</Badge>}
                         {exp.status === 'soon' && <Badge tone="warning">{exp.label}</Badge>}
                       </div>
+                      <p
+                        className={`text-xs leading-snug break-words mt-0.5 ${
+                          loc.descripcion ? 'text-slate-700' : 'text-slate-400 italic'
+                        }`}
+                      >
+                        {loc.descripcion || 'Sin descripción de producto'}
+                      </p>
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500 mt-1">
                         {loc.lote && <span>Lote {loc.lote}</span>}
                         {loc.talla && <span>Talla {loc.talla}</span>}

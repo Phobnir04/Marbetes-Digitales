@@ -64,7 +64,7 @@ function writeUsageBuffer(buf: UsageBuffer): void {
 }
 
 function isReadRpc(fnName: string): boolean {
-  return /(_get|_list|_list_pickers|_verify|_summary|_available|_responsibilities|_global|_public_get|_qr_fab_position)$/.test(
+  return /(_get|_list|_list_pickers|_verify|_summary|_available|_responsibilities|_global|_public_get|_qr_fab_position|_destination_check|_alerts_pending|_search)$/.test(
     fnName
   );
 }
