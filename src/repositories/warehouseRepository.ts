@@ -1,4 +1,5 @@
 import type {
+  AdminUpdateUserInput,
   AssignResponsibleRangeInput,
   AssignResponsibleRangeResult,
   AssignSkuRangeInput,
@@ -24,12 +25,15 @@ import type {
   RelocateProductInput,
   RelocateProductResult,
   SessionStatus,
+  SkuChangeHistoryEntry,
   SupabaseUsageMetrics,
   UpdateLocatorInput,
   UpdateUserInput,
   UserProfile,
   WarehouseActivityEvent,
   WarehouseSummaryData,
+  ZeroStockActionInput,
+  ZeroStockActionResult,
 } from '../types/warehouse';
 
 /**
@@ -50,6 +54,8 @@ export interface IWarehouseRepository {
   createUser(input: CreateUserInput): Promise<UserProfile>;
 
   updateUser(targetUid: string, input: UpdateUserInput): Promise<UserProfile>;
+
+  adminUpdateUser(targetUid: string, input: AdminUpdateUserInput): Promise<UserProfile>;
 
   fetchSummary(responsibleOnly?: boolean): Promise<WarehouseSummaryData>;
 
@@ -114,7 +120,18 @@ export interface IWarehouseRepository {
 
   fetchPendingRelocateAlerts(): Promise<WarehouseActivityEvent[]>;
 
+  acknowledgeRelocateAlert(eventId: string): Promise<void>;
+
+  createLocatorsBulk(items: CreateLocatorInput[]): Promise<Locator[]>;
+
   searchProductsForPicker(query: string): Promise<PickerProductSearchResult[]>;
+
+  executeZeroStockAction(
+    locatorId: string,
+    input: ZeroStockActionInput
+  ): Promise<ZeroStockActionResult>;
+
+  fetchSkuChangeHistory(): Promise<SkuChangeHistoryEntry[]>;
 
   fetchSupabaseUsageMetrics(): Promise<SupabaseUsageMetrics>;
 }

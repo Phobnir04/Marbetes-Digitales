@@ -26,6 +26,10 @@ import {
   type RackLetter,
 } from '../types/warehouse';
 import {
+  formatCaducidadInputMask,
+  normalizeCaducidadMonthYear,
+} from '../utils/expiration';
+import {
   BLUEPRINT_LIMITS,
   buildUbicacionRange,
   extractBayNumber,
@@ -90,7 +94,7 @@ export function RangeLocatorModal({
 
   // Campos Asignar SKU
   const [sku, setSku] = useState('');
-  const [cantidadInicial, setCantidadInicial] = useState<number>(24);
+  const [cantidadInicial, setCantidadInicial] = useState<string>('24');
   const [lote, setLote] = useState('');
   const [caducidad, setCaducidad] = useState('');
   const [tallaOption, setTallaOption] = useState<string>('No aplica');
@@ -128,7 +132,7 @@ export function RangeLocatorModal({
     setDescripcion('');
     setCreateMissingForResp(false);
     setSku('');
-    setCantidadInicial(24);
+    setCantidadInicial('24');
     setLote('');
     setCaducidad('');
     setTallaOption('No aplica');
@@ -483,18 +487,20 @@ export function RangeLocatorModal({
           setSaving(false);
           return;
         }
-        const qty = Math.trunc(cantidadInicial);
+        const cleanQty = cantidadInicial.trim();
+        const qty = /^\d+$/.test(cleanQty) ? Number(cleanQty) : NaN;
         if (
-          !Number.isInteger(qty) ||
+          !Number.isSafeInteger(qty) ||
           qty < BLUEPRINT_LIMITS.CANTIDAD_MIN ||
           qty > BLUEPRINT_LIMITS.CANTIDAD_MAX
         ) {
-          setServerError('Ingresa una cantidad inicial entera mayor o igual a 1.');
+          setServerError('Ingresa una cantidad inicial entera mayor o igual a 1 (sin decimales).');
           setSaving(false);
           return;
         }
-        if (caducidad.trim() && !isValidCalendarDate(caducidad.trim())) {
-          setServerError('Usa una fecha de caducidad real válida.');
+        const normalizedCad = normalizeCaducidadMonthYear(caducidad.trim());
+        if (normalizedCad && !isValidCalendarDate(normalizedCad)) {
+          setServerError('Usa formato MM/AAAA (ej. 09/2030).');
           setSaving(false);
           return;
         }
@@ -525,7 +531,7 @@ export function RangeLocatorModal({
           sku: normalizedInputSku,
           cantidadInicial: qty,
           lote: lote.trim(),
-          caducidad: caducidad.trim(),
+          caducidad: normalizedCad,
           talla: resolvedTalla,
           responsableFijo: cleanResp,
           descripcion: descripcion.trim(),
@@ -1201,11 +1207,12 @@ export function RangeLocatorModal({
                         id="range-qty"
                         type="number"
                         inputMode="numeric"
+                        step={1}
                         min={BLUEPRINT_LIMITS.CANTIDAD_MIN}
                         max={BLUEPRINT_LIMITS.CANTIDAD_MAX}
                         required
-                        value={cantidadInicial || ''}
-                        onChange={(e) => setCantidadInicial(Math.max(0, Number(e.target.value)))}
+                        value={cantidadInicial}
+                        onChange={(e) => setCantidadInicial(e.target.value)}
                         className="w-full min-h-[48px] px-4 rounded-xl border border-slate-300 bg-white font-mono text-base font-bold text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-600/20"
                       />
                     </div>
@@ -1315,10 +1322,14 @@ export function RangeLocatorModal({
                       </label>
                       <input
                         id="range-cad"
-                        type="date"
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={7}
+                        autoComplete="off"
+                        placeholder="MM/AAAA"
                         value={caducidad}
-                        onChange={(e) => setCaducidad(e.target.value)}
-                        className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                        onChange={(e) => setCaducidad(formatCaducidadInputMask(e.target.value))}
+                        className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 bg-white font-mono text-sm focus:outline-none focus:ring-2 focus:ring-blue-600/20"
                       />
                     </div>
                   </div>

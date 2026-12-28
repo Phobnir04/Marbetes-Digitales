@@ -1,6 +1,8 @@
 import { normalizeUbicacion, UBICACION_REGEX } from './validation';
 
 const SAFE_LOCATOR_ID_REGEX = /^[a-zA-Z0-9_-]{4,48}$/;
+const DIRECT_LOCATOR_ID_REGEX =
+  /^(?:loc_[a-zA-Z0-9_-]{4,44}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 
 export function getSharedOrigin(): string {
   if (typeof window === 'undefined') return '';
@@ -57,7 +59,7 @@ export function extractLocatorIdFromLocation(): string | null {
   return null;
 }
 
-function validateExtractedRef(candidate: string): string | null {
+function validateExtractedRef(candidate: string, allowGenericId = true): string | null {
   const trimmed = candidate.trim();
   if (!trimmed) return null;
 
@@ -70,7 +72,14 @@ function validateExtractedRef(candidate: string): string | null {
     return null;
   }
 
-  if (SAFE_LOCATOR_ID_REGEX.test(trimmed)) {
+  if (allowGenericId) {
+    if (SAFE_LOCATOR_ID_REGEX.test(trimmed)) {
+      return trimmed;
+    }
+    return null;
+  }
+
+  if (DIRECT_LOCATOR_ID_REGEX.test(trimmed)) {
     return trimmed;
   }
 
@@ -90,8 +99,8 @@ export function extractLocatorRefFromScan(rawValue: string): string | null {
     return null;
   }
 
-  // 1. Código directo (A-08-2 o loc_...)
-  const direct = validateExtractedRef(cleaned);
+  // 1. Código directo estricto (ubicación A-08-1 o ID loc_...)
+  const direct = validateExtractedRef(cleaned, false);
   if (direct) return direct;
 
   // 2. URL completa del QR (http/https)

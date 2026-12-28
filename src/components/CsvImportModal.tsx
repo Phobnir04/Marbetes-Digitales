@@ -9,7 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import type { CreateLocatorInput, Locator } from '../types/warehouse';
-import { getExpirationStatus } from '../utils/expiration';
+import { formatCaducidadDisplay, getExpirationStatus } from '../utils/expiration';
 import {
   normalizeCsvDate,
   normalizeSku,
@@ -32,7 +32,29 @@ interface ParsedCsvRow {
   errors: string[];
 }
 
-function parseCsvLine(line: string): string[] {
+function detectCsvDelimiter(headerLine: string): ',' | ';' {
+  let commas = 0;
+  let semicolons = 0;
+  let inQuotes = false;
+
+  for (let i = 0; i < headerLine.length; i++) {
+    const ch = headerLine[i];
+    if (ch === '"') {
+      if (inQuotes && headerLine[i + 1] === '"') {
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (!inQuotes) {
+      if (ch === ',') commas += 1;
+      else if (ch === ';') semicolons += 1;
+    }
+  }
+
+  return semicolons > commas ? ';' : ',';
+}
+
+function parseCsvLine(line: string, delimiter: ',' | ';' = ','): string[] {
   const result: string[] = [];
   let current = '';
   let inQuotes = false;
@@ -46,7 +68,7 @@ function parseCsvLine(line: string): string[] {
       } else {
         inQuotes = !inQuotes;
       }
-    } else if (ch === ',' && !inQuotes) {
+    } else if (ch === delimiter && !inQuotes) {
       result.push(current.trim());
       current = '';
     } else {
@@ -55,6 +77,18 @@ function parseCsvLine(line: string): string[] {
   }
   result.push(current.trim());
   return result;
+}
+
+function parseStrictPositiveInt(raw: string): { value: number; valid: boolean } {
+  const cleaned = raw.trim();
+  if (!cleaned || !/^\d+$/.test(cleaned)) {
+    return { value: 0, valid: false };
+  }
+  const num = Number(cleaned);
+  if (!Number.isSafeInteger(num) || num < 1) {
+    return { value: 0, valid: false };
+  }
+  return { value: num, valid: true };
 }
 
 export function CsvImportModal({
@@ -101,7 +135,8 @@ export function CsvImportModal({
       return;
     }
 
-    const headerCells = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
+    const delimiter = detectCsvDelimiter(lines[0]);
+    const headerCells = parseCsvLine(lines[0], delimiter).map((h) => h.toLowerCase());
     const idxUbicacion = headerCells.findIndex((h) => h.includes('ubic'));
     const idxSku = headerCells.findIndex((h) => h.includes('sku') || h.includes('clave'));
     const idxLote = headerCells.findIndex((h) => h.includes('lote'));
@@ -128,9 +163,10 @@ export function CsvImportModal({
     const parsedRows: ParsedCsvRow[] = [];
 
     for (let i = 1; i < lines.length; i++) {
-      const cells = parseCsvLine(lines[i]);
+      const cells = parseCsvLine(lines[i], delimiter);
       const rawUbicacion = normalizeUbicacion(cells[idxUbicacion] ?? '');
-      const rawQty = parseInt(cells[idxCantidad] ?? '', 10);
+      const rawQtyCell = cells[idxCantidad] ?? '';
+      const parsedQty = parseStrictPositiveInt(rawQtyCell);
 
       const payload: CreateLocatorInput = {
         ubicacion: rawUbicacion,
@@ -138,12 +174,17 @@ export function CsvImportModal({
         lote: idxLote !== -1 ? (cells[idxLote] ?? '').trim() : '',
         caducidad: idxCaducidad !== -1 ? normalizeCsvDate(cells[idxCaducidad] ?? '') : '',
         talla: idxTalla !== -1 ? normalizeStandardTalla(cells[idxTalla] ?? '') : '',
-        cantidadInicial: Number.isNaN(rawQty) ? 0 : rawQty,
+        cantidadInicial: parsedQty.value,
         responsableFijo: (cells[idxResp] ?? '').trim(),
         descripcion: idxDesc !== -1 ? (cells[idxDesc] ?? '').trim() : '',
       };
 
       const validation = validateLocatorForm(payload, existingLocators);
+      if (!parsedQty.valid) {
+        validation.cantidadInicial = rawQtyCell.trim()
+          ? `Cantidad inválida ("${rawQtyCell.trim()}"). Usa solo números enteros ≥ 1.`
+          : 'La cantidad inicial es obligatoria (entero ≥ 1).';
+      }
       const errList = Object.values(validation).filter((v): v is string => Boolean(v));
 
       const compositeKey =
@@ -202,9 +243,11 @@ export function CsvImportModal({
     if (validRows.length === 0 || importing) return;
     setImporting(true);
     try {
-      await onImportValid(validRows.map((r) => r.payload));
-      resetState();
-      onClose();
+      const imported = await onImportValid(validRows.map((r) => r.payload));
+      if (imported > 0) {
+        resetState();
+        onClose();
+      }
     } finally {
       setImporting(false);
     }
@@ -380,7 +423,9 @@ export function CsvImportModal({
                                   `${r.payload.cantidadInicial} pzs`,
                                   r.payload.talla ? `Talla ${r.payload.talla}` : '',
                                   r.payload.lote ? `Lote ${r.payload.lote}` : '',
-                                  r.payload.caducidad ? `Cad. ${r.payload.caducidad}` : '',
+                                  r.payload.caducidad
+                                    ? `Cad. ${formatCaducidadDisplay(r.payload.caducidad)}`
+                                    : '',
                                   r.payload.responsableFijo,
                                   statusNote,
                                 ]

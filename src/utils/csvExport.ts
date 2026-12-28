@@ -1,4 +1,6 @@
-import type { AuditMovementEntry, Locator } from '../types/warehouse';
+import type { AuditMovementEntry, Locator, SkuChangeHistoryEntry, UserRole } from '../types/warehouse';
+import { formatCaducidadDisplay } from './expiration';
+import { ROLE_LABELS } from './roles';
 
 function escapeCsvCell(raw: string | number | null | undefined): string {
   const str = raw === null || raw === undefined ? '' : String(raw);
@@ -29,8 +31,25 @@ function downloadCsvFile(
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
 function todayStamp(): string {
-  return new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+}
+
+function formatLocalCsvDateTime(iso: string): string {
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return iso;
+  return `${pad2(dt.getDate())}/${pad2(dt.getMonth() + 1)}/${dt.getFullYear()} ${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
+}
+
+function formatRoleLabel(role: string): string {
+  const clean = role.trim();
+  if (!clean) return '';
+  return ROLE_LABELS[clean as UserRole] ?? clean;
 }
 
 export function exportRackInventoryCsv(locators: Locator[]): void {
@@ -54,7 +73,7 @@ export function exportRackInventoryCsv(locators: Locator[]): void {
     loc.sku,
     loc.lote,
     loc.talla,
-    loc.caducidad,
+    formatCaducidadDisplay(loc.caducidad),
     loc.cantidadInicial,
     loc.saldoActual,
     loc.movimientosCount,
@@ -83,7 +102,7 @@ export function exportAuditMovementsCsv(entries: AuditMovementEntry[]): void {
   ];
 
   const rows = entries.map((entry) => [
-    entry.createdAt,
+    formatLocalCsvDateTime(entry.createdAt),
     entry.ubicacion,
     entry.sku,
     entry.lote,
@@ -99,4 +118,60 @@ export function exportAuditMovementsCsv(entries: AuditMovementEntry[]): void {
   ]);
 
   downloadCsvFile(`almacen-bitacora-${todayStamp()}.csv`, headers, rows);
+}
+
+export function exportSkuChangeHistoryCsv(entries: SkuChangeHistoryEntry[]): void {
+  const actionLabels: Record<SkuChangeHistoryEntry['action'], string> = {
+    restock_same_sku: 'Resurtido mismo SKU',
+    clear_empty: 'Vaciado',
+    replace_sku: 'Cambio de SKU',
+  };
+
+  const headers = [
+    'Fecha y Hora',
+    'Ubicación',
+    'Rack',
+    'Acción',
+    'Origen',
+    'SKU Anterior',
+    'SKU Nuevo',
+    'Descripción Anterior',
+    'Descripción Nueva',
+    'Lote Anterior',
+    'Lote Nuevo',
+    'Caducidad Anterior',
+    'Caducidad Nueva',
+    'Talla Anterior',
+    'Talla Nueva',
+    'Cantidad Anterior',
+    'Cantidad Nueva',
+    'Motivo',
+    'Registrado Por',
+    'Rol',
+  ];
+
+  const rows = entries.map((entry) => [
+    formatLocalCsvDateTime(entry.createdAt),
+    entry.ubicacion,
+    entry.rack,
+    actionLabels[entry.action] ?? entry.action,
+    entry.source === 'edicion' ? 'Edición' : 'Agotado (0 pzs)',
+    entry.previousSku || 'Vacío',
+    entry.newSku || 'Vacío',
+    entry.previousDescripcion,
+    entry.newDescripcion,
+    entry.previousLote,
+    entry.newLote,
+    entry.previousCaducidad,
+    entry.newCaducidad,
+    entry.previousTalla,
+    entry.newTalla,
+    entry.previousCantidad,
+    entry.newCantidad,
+    entry.motivo,
+    entry.actorName,
+    formatRoleLabel(entry.actorRole),
+  ]);
+
+  downloadCsvFile(`almacen-cambios-clave-${todayStamp()}.csv`, headers, rows);
 }

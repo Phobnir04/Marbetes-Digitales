@@ -19,21 +19,17 @@ export class ErrorBoundary extends Component<Props, State> {
   };
 
   public static getDerivedStateFromError(error: Error): State {
-    let message = error.message || 'Ocurrió un error inesperado.';
-    let isPermissionError = false;
+    const raw = (error.message || '').trim();
+    const lower = raw.toLowerCase();
+    const isPermissionError =
+      lower.includes('permission') ||
+      lower.includes('permiso') ||
+      lower.includes('acceso denegado') ||
+      lower.includes('sesión expiró') ||
+      lower.includes('no autorizad') ||
+      lower.includes('solo admin');
 
-    try {
-      const parsed = JSON.parse(error.message) as { error?: string; operationType?: string; path?: string };
-      if (parsed && typeof parsed.error === 'string') {
-        isPermissionError = parsed.error.toLowerCase().includes('permission');
-        message = isPermissionError
-          ? `Permisos insuficientes para realizar la operación (${parsed.operationType ?? 'lectura'} en ${parsed.path ?? 'base de datos'}).`
-          : parsed.error;
-      }
-    } catch {
-      // Plain error message
-    }
-
+    const message = raw || 'Ocurrió un error inesperado.';
     return { hasError: true, errorMessage: message, isPermissionError };
   }
 

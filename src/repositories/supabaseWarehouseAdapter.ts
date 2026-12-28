@@ -12,6 +12,7 @@ import {
 } from '../lib/supabase';
 import {
   RACK_LETTERS,
+  type AdminUpdateUserInput,
   type AssignResponsibleRangeInput,
   type AssignResponsibleRangeResult,
   type AssignSkuRangeInput,
@@ -40,6 +41,8 @@ import {
   type RelocateProductInput,
   type RelocateProductResult,
   type SessionStatus,
+  type SkuChangeHistoryEntry,
+  type SkuChangeSource,
   type SupabaseUsageMetrics,
   type UpdateLocatorInput,
   type UpdateUserInput,
@@ -47,8 +50,11 @@ import {
   type UserRole,
   type WarehouseActivityEvent,
   type WarehouseSummaryData,
+  type ZeroStockActionInput,
+  type ZeroStockActionResult,
+  type ZeroStockActionType,
 } from '../types/warehouse';
-import { getExpirationStatus } from '../utils/expiration';
+import { getExpirationStatus, normalizeCaducidadMonthYear } from '../utils/expiration';
 import { isUserResponsibleForLocator } from '../utils/responsibility';
 import { getRolePermissions } from '../utils/roles';
 import {
@@ -139,10 +145,14 @@ function mapSupabaseLocator(rawInput: unknown, publicMode = false): Locator {
     talla: String(row.talla ?? ''),
     cantidadInicial: Number(row.cantidadInicial ?? row.cantidad_inicial ?? 0),
     saldoActual: Number(row.saldoActual ?? row.saldo_actual ?? 0),
-    responsableFijo: String(row.responsableFijo ?? row.responsable_fijo ?? ''),
+    responsableFijo: publicMode
+      ? ''
+      : String(row.responsableFijo ?? row.responsable_fijo ?? ''),
     descripcion: String(row.descripcion ?? ''),
     qrPath: String(row.qrPath ?? row.qr_path ?? `/?localizador=${ubicacion || id}`),
-    movimientosCount: Number(row.movimientosCount ?? row.movimientos_count ?? 0),
+    movimientosCount: publicMode
+      ? 0
+      : Number(row.movimientosCount ?? row.movimientos_count ?? 0),
     createdBy: publicMode ? '' : String(row.createdBy ?? row.created_by ?? ''),
     updatedBy: publicMode ? '' : String(row.updatedBy ?? row.updated_by ?? ''),
     createdAt: (row.createdAt ?? row.created_at ?? null) as string | null,
@@ -384,45 +394,8 @@ async function requireSessionAuth(): Promise<{ user: UserProfile; token: string 
 }
 
 async function requireActiveUser(): Promise<UserProfile> {
-  const token = await getStoredSessionToken();
-  if (token) {
-    try {
-      const verified = await verifySessionToken(token);
-      if (!verified) {
-        activeSessionUser = null;
-        await clearSessionToken();
-        throw new Error('Tu sesión expiró o fue cerrada. Inicia sesión de nuevo.');
-      }
-      activeSessionUser = verified;
-      return verified;
-    } catch (err) {
-      if (!isMissingSessionRpcError(err)) {
-        throw err;
-      }
-    }
-  }
-
-  if (!activeSessionUser) {
-    throw new Error('Sesión no iniciada o expirada.');
-  }
-
-  const raw = await callSupabaseRpc<unknown>('warehouse_users_get', {
-    p_uid: activeSessionUser.uid,
-  });
-
-  if (!raw || (Array.isArray(raw) && raw.length === 0)) {
-    activeSessionUser = null;
-    throw new Error('Tu sesión ya no es válida. Inicia sesión de nuevo.');
-  }
-
-  const fresh = mapSupabaseUser(raw);
-  if (!fresh.active) {
-    activeSessionUser = null;
-    throw new Error('Tu cuenta está desactivada. Contacta al Supervisor.');
-  }
-
-  activeSessionUser = fresh;
-  return fresh;
+  const { user } = await requireSessionAuth();
+  return user;
 }
 
 async function requireAuthorizedAuth(
@@ -560,13 +533,24 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
   }
 
   async fetchTeamUsers(): Promise<UserProfile[]> {
-    const { user: actor } = await requireAuthorizedAuth(
+    const { token } = await requireAuthorizedAuth(
       (r) => getRolePermissions(r).canManageUsers,
       'Tu rol no tiene permisos para administrar usuarios.'
     );
-    const raw = await callSupabaseRpc<unknown[]>('warehouse_users_list', {
-      p_actor_uid: actor.uid,
-    });
+    let raw: unknown[];
+    try {
+      raw = await callSupabaseRpc<unknown[]>('warehouse_users_list', {
+        p_token: token,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('Could not find the function') || msg.includes('PGRST202')) {
+        throw new Error(
+          'Falta ejecutar en Supabase el SQL actualizado de seguridad de usuarios (warehouse_users_list con p_token).'
+        );
+      }
+      throw err;
+    }
 
     const rows = Array.isArray(raw) ? raw : [];
     const users = rows.map((row) => mapSupabaseUser(row));
@@ -575,7 +559,7 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
   }
 
   async createUser(input: CreateUserInput): Promise<UserProfile> {
-    const { user: actor } = await requireAuthorizedAuth(
+    const { user: actor, token } = await requireAuthorizedAuth(
       (r) => getRolePermissions(r).canManageUsers,
       'Tu rol no tiene permisos para dar de alta usuarios.'
     );
@@ -597,19 +581,30 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
       throw new Error('La contraseña debe tener al menos 4 caracteres.');
     }
 
-    const raw = await callSupabaseRpc<unknown>('warehouse_users_create', {
-      p_actor_uid: actor.uid,
-      p_username: cleanUsername,
-      p_password: password,
-      p_display_name: cleanName,
-      p_role: input.role,
-    });
+    let raw: unknown;
+    try {
+      raw = await callSupabaseRpc<unknown>('warehouse_users_create', {
+        p_token: token,
+        p_username: cleanUsername,
+        p_password: password,
+        p_display_name: cleanName,
+        p_role: input.role,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('Could not find the function') || msg.includes('PGRST202')) {
+        throw new Error(
+          'Falta ejecutar en Supabase el SQL actualizado de seguridad de usuarios (warehouse_users_create con p_token).'
+        );
+      }
+      throw err;
+    }
 
     return mapSupabaseUser(raw);
   }
 
   async updateUser(targetUid: string, input: UpdateUserInput): Promise<UserProfile> {
-    const { user: actor } = await requireAuthorizedAuth(
+    const { user: actor, token } = await requireAuthorizedAuth(
       (r) => getRolePermissions(r).canManageUsers,
       'Tu rol no tiene permisos para editar cuentas de usuario.'
     );
@@ -618,14 +613,88 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
       throw new Error('Tu rol no puede asignar el perfil seleccionado.');
     }
 
-    const raw = await callSupabaseRpc<unknown>('warehouse_users_update', {
-      p_actor_uid: actor.uid,
-      p_target_uid: targetUid,
-      p_role: input.role ?? null,
-      p_display_name:
-        input.displayName !== undefined ? input.displayName.trim().slice(0, 80) : null,
-      p_active: input.active !== undefined ? input.active : null,
-    });
+    let raw: unknown;
+    try {
+      raw = await callSupabaseRpc<unknown>('warehouse_users_update', {
+        p_token: token,
+        p_target_uid: targetUid,
+        p_role: input.role ?? null,
+        p_display_name:
+          input.displayName !== undefined ? input.displayName.trim().slice(0, 80) : null,
+        p_active: input.active !== undefined ? input.active : null,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('Could not find the function') || msg.includes('PGRST202')) {
+        throw new Error(
+          'Falta ejecutar en Supabase el SQL actualizado de seguridad de usuarios (warehouse_users_update con p_token).'
+        );
+      }
+      throw err;
+    }
+
+    const updated = mapSupabaseUser(raw);
+    if (activeSessionUser && updated.uid === activeSessionUser.uid) {
+      activeSessionUser = updated;
+    }
+    return updated;
+  }
+
+  async adminUpdateUser(targetUid: string, input: AdminUpdateUserInput): Promise<UserProfile> {
+    const { token } = await requireAuthorizedAuth(
+      (r) => r === 'admin',
+      'Solo el rol Admin puede modificar nombres, usuarios y contraseñas de cuentas existentes.'
+    );
+
+    const cleanUid = targetUid.trim();
+    if (!cleanUid) {
+      throw new Error('Identificador de usuario inválido.');
+    }
+
+    const cleanUsername =
+      input.username !== undefined ? input.username.trim().toLowerCase() : null;
+    if (cleanUsername !== null && !/^[a-z0-9._-]{3,32}$/.test(cleanUsername)) {
+      throw new Error('El usuario debe tener 3–32 caracteres (minúsculas, números, . _ -).');
+    }
+
+    const cleanName =
+      input.displayName !== undefined ? input.displayName.trim().slice(0, 80) : null;
+    if (cleanName !== null && cleanName.length < 2) {
+      throw new Error('El nombre completo debe tener al menos 2 caracteres.');
+    }
+
+    const rawPassword =
+      input.password !== undefined && input.password.length > 0 ? input.password : null;
+    if (rawPassword !== null && rawPassword.length < 4) {
+      throw new Error('La nueva contraseña debe tener al menos 4 caracteres.');
+    }
+
+    if (cleanUsername === null && cleanName === null && rawPassword === null) {
+      throw new Error('No hay cambios para guardar.');
+    }
+
+    let raw: unknown;
+    try {
+      raw = await callSupabaseRpc<unknown>('warehouse_users_admin_update', {
+        p_token: token,
+        p_target_uid: cleanUid,
+        p_username: cleanUsername,
+        p_display_name: cleanName,
+        p_password: rawPassword,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        msg.includes('Could not find the function') ||
+        msg.includes('PGRST202') ||
+        msg.includes('warehouse_users_admin_update')
+      ) {
+        throw new Error(
+          'Falta ejecutar en Supabase el SQL para habilitar la edición administrativa de usuarios (warehouse_users_admin_update).'
+        );
+      }
+      throw err;
+    }
 
     const updated = mapSupabaseUser(raw);
     if (activeSessionUser && updated.uid === activeSessionUser.uid) {
@@ -770,11 +839,18 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
           }
 
           if (payload.new && typeof payload.new === 'object') {
-            const mapped = mapSupabaseLocator(payload.new, false);
+            const rawNew = payload.new as Record<string, unknown>;
+            const hasFullCols =
+              'responsable_fijo' in rawNew &&
+              'movimientos_count' in rawNew &&
+              'created_by' in rawNew &&
+              'updated_by' in rawNew;
+            const mapped = mapSupabaseLocator(rawNew, false);
             if (mapped.id) {
               onDelta({
                 eventType: payload.eventType === 'INSERT' ? 'INSERT' : 'UPDATE',
                 locator: mapped,
+                partial: !hasFullCols,
               });
             }
           }
@@ -852,16 +928,14 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
     if (!UBICACION_REGEX.test(normalized)) return false;
 
     const normalizedSku = sku ? normalizeSku(sku) : '';
-    try {
-      const available = await callSupabaseRpc<boolean>('warehouse_locators_check_available', {
-        p_ubicacion: normalized,
-        p_sku: normalizedSku || null,
-        p_exclude_id: excludeId ?? null,
-      });
-      return Boolean(available);
-    } catch {
-      return true;
-    }
+    const { token } = await requireSessionAuth();
+    const available = await callSupabaseRpc<boolean>('warehouse_locators_check_available', {
+      p_token: token,
+      p_ubicacion: normalized,
+      p_sku: normalizedSku || null,
+      p_exclude_id: excludeId ?? null,
+    });
+    return Boolean(available);
   }
 
   async createLocator(input: CreateLocatorInput): Promise<Locator> {
@@ -884,6 +958,33 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
     });
 
     return mapSupabaseLocator(raw, false);
+  }
+
+  async createLocatorsBulk(items: CreateLocatorInput[]): Promise<Locator[]> {
+    const { token } = await requireAuthorizedAuth(
+      (r) => getRolePermissions(r).canCreateLocators,
+      'Solo Admin o Gerente pueden crear localizadores.'
+    );
+    const payload = items.map((item) => {
+      const s = sanitizeLocatorPayload(item);
+      return {
+        ubicacion: s.ubicacion,
+        sku: s.sku,
+        lote: s.lote,
+        caducidad: s.caducidad,
+        talla: s.talla,
+        cantidad_inicial: s.cantidadInicial,
+        responsable_fijo: s.responsableFijo,
+        descripcion: s.descripcion ?? '',
+      };
+    });
+
+    const raw = await callSupabaseRpc<unknown[]>('warehouse_locators_bulk_create', {
+      p_token: token,
+      p_items: payload,
+    });
+    const rows = Array.isArray(raw) ? raw : [];
+    return rows.map((row) => mapSupabaseLocator(row, false));
   }
 
   async createLocatorRange(
@@ -1109,9 +1210,9 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
     }
 
     const lote = (input.lote ?? '').trim().slice(0, BLUEPRINT_LIMITS.LOTE_MAX);
-    const caducidad = (input.caducidad ?? '').trim().slice(0, 10);
+    const caducidad = normalizeCaducidadMonthYear((input.caducidad ?? '').trim()).slice(0, 10);
     if (caducidad && !isValidCalendarDate(caducidad)) {
-      throw new Error('Usa una fecha de caducidad válida (AAAA-MM-DD).');
+      throw new Error('Usa una fecha de caducidad válida (MM/AAAA).');
     }
     const talla = (input.talla ?? '').trim().slice(0, BLUEPRINT_LIMITS.TALLA_MAX);
     const responsableFijo = (input.responsableFijo ?? '')
@@ -1250,10 +1351,12 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
     }
 
     const locator = mapSupabaseLocator(raw.locator, publicMode);
-    const rawMovements = Array.isArray(raw.movements) ? raw.movements : [];
-    const movements = rawMovements
-      .map((m) => mapSupabaseMovement(m, !publicMode))
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    const rawMovements = !publicMode && Array.isArray(raw.movements) ? raw.movements : [];
+    const movements = publicMode
+      ? []
+      : rawMovements
+          .map((m) => mapSupabaseMovement(m, true))
+          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
     const rawSiblings = Array.isArray(raw.sibling_locators)
       ? raw.sibling_locators
@@ -1353,24 +1456,6 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
             siblingIds.has(changedId) ||
             (resolvedUbicacion && changedUbicacion === resolvedUbicacion)
           ) {
-            scheduleRefresh(240);
-          }
-        }
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'warehouse_movements',
-        },
-        (payload) => {
-          if (!active) return;
-          recordRealtimeUsageEvent(512);
-          const changedLocId = String(
-            (payload.new as { locator_id?: string } | null)?.locator_id ?? ''
-          );
-          if (!resolvedDocId || !changedLocId || changedLocId === resolvedDocId) {
             scheduleRefresh(240);
           }
         }
@@ -1686,7 +1771,29 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
       ) {
         return [];
       }
-      return [];
+      throw err;
+    }
+  }
+
+  async acknowledgeRelocateAlert(eventId: string): Promise<void> {
+    const cleanId = eventId.trim();
+    if (!cleanId) return;
+    const { token } = await requireSessionAuth();
+    try {
+      await callSupabaseRpc<unknown>('warehouse_relocate_alerts_ack', {
+        p_token: token,
+        p_event_id: cleanId,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        msg.includes('Could not find the function') ||
+        msg.includes('PGRST202') ||
+        msg.includes('Falta ejecutar el código SQL')
+      ) {
+        return;
+      }
+      throw err;
     }
   }
 
@@ -1723,6 +1830,148 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
         };
       })
       .filter((item) => item.id && item.sku);
+  }
+
+  async executeZeroStockAction(
+    locatorId: string,
+    input: ZeroStockActionInput
+  ): Promise<ZeroStockActionResult> {
+    const { token } = await requireSessionAuth();
+    const cleanId = locatorId.trim();
+    if (!cleanId) {
+      throw new Error('Identificador de localizador inválido.');
+    }
+
+    const action = input.action;
+    const cleanMotivo = (input.motivo ?? '').trim().slice(0, 200);
+    const cleanLote = (input.lote ?? '').trim().slice(0, 40);
+    const cleanCaducidad = normalizeCaducidadMonthYear((input.caducidad ?? '').trim()).slice(0, 10);
+    const cleanTalla = (input.talla ?? '').trim().slice(0, 20);
+    const cleanDescripcion = (input.descripcion ?? '').trim().slice(0, 200);
+    const cleanSku = (input.sku ?? '').trim().toUpperCase().replace(/\s+/g, '').slice(0, 40);
+
+    let cleanCantidad = 0;
+    if (action === 'restock_same_sku' || action === 'replace_sku') {
+      cleanCantidad = Math.trunc(Number(input.cantidad ?? 0));
+      if (!Number.isInteger(cleanCantidad) || cleanCantidad < 1) {
+        throw new Error('Ingresa una cantidad válida mayor o igual a 1.');
+      }
+    }
+    if (action === 'replace_sku' && cleanSku.length < 2) {
+      throw new Error('Ingresa la nueva clave (SKU).');
+    }
+
+    let res: { locator?: unknown; movement?: unknown; action?: unknown };
+    try {
+      res = await callSupabaseRpc<{ locator?: unknown; movement?: unknown; action?: unknown }>(
+        'warehouse_locator_zero_stock_action',
+        {
+          p_token: token,
+          p_locator_id: cleanId,
+          p_action: action,
+          p_cantidad: action === 'clear_empty' ? 0 : cleanCantidad,
+          p_new_sku: action === 'replace_sku' ? cleanSku : null,
+          p_descripcion: action === 'replace_sku' ? cleanDescripcion : null,
+          p_lote: action === 'clear_empty' ? null : cleanLote,
+          p_caducidad: action === 'clear_empty' ? null : cleanCaducidad,
+          p_talla: action === 'clear_empty' ? null : cleanTalla,
+          p_motivo: cleanMotivo,
+        }
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        msg.includes('Could not find the function') ||
+        msg.includes('PGRST202') ||
+        msg.includes('warehouse_locator_zero_stock_action')
+      ) {
+        throw new Error(
+          'Falta ejecutar en Supabase el SQL para resurtido, vaciado y cambio de clave (warehouse_locator_zero_stock_action).'
+        );
+      }
+      throw err;
+    }
+
+    if (!res || !res.locator) {
+      throw new Error('Supabase no devolvió el localizador actualizado.');
+    }
+
+    return {
+      locator: mapSupabaseLocator(res.locator, false),
+      action,
+      movement: res.movement ? mapSupabaseMovement(res.movement, true) : null,
+    };
+  }
+
+  async fetchSkuChangeHistory(): Promise<SkuChangeHistoryEntry[]> {
+    const { token } = await requireAuthorizedAuth(
+      (r) => getRolePermissions(r).canViewHistory,
+      'Solo los usuarios especiales pueden consultar el historial de cambios de clave.'
+    );
+
+    let raw: unknown[];
+    try {
+      raw = await callSupabaseRpc<unknown[]>('warehouse_sku_changes_list', {
+        p_token: token,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        msg.includes('Could not find the function') ||
+        msg.includes('PGRST202') ||
+        msg.includes('warehouse_sku_changes_list')
+      ) {
+        throw new Error(
+          'Falta ejecutar en Supabase el SQL para el historial de cambios de clave (warehouse_sku_changes_list).'
+        );
+      }
+      throw err;
+    }
+
+    const rows = Array.isArray(raw) ? raw : [];
+    return rows
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+      .map((row) => {
+        const ubicacion = normalizeUbicacion(String(row.ubicacion ?? ''));
+        const rawRack = String(row.rack ?? '').trim().toUpperCase();
+        const rack = isValidRackLetter(rawRack) ? rawRack : extractRackLetter(ubicacion);
+        const rawAction = String(row.action ?? row.accion ?? 'replace_sku').trim();
+        const action: ZeroStockActionType =
+          rawAction === 'restock_same_sku' || rawAction === 'clear_empty' || rawAction === 'replace_sku'
+            ? rawAction
+            : 'replace_sku';
+        const rawSource = String(row.source ?? row.origen ?? 'agotado').trim();
+        const source: SkuChangeSource = rawSource === 'edicion' ? 'edicion' : 'agotado';
+
+        return {
+          id: String(row.id ?? ''),
+          locatorId: String(row.locator_id ?? row.locatorId ?? ''),
+          ubicacion,
+          rack,
+          action,
+          source,
+          previousSku: String(row.previous_sku ?? row.previousSku ?? ''),
+          newSku: String(row.new_sku ?? row.newSku ?? ''),
+          previousDescripcion: String(
+            row.previous_descripcion ?? row.previousDescripcion ?? ''
+          ),
+          newDescripcion: String(row.new_descripcion ?? row.newDescripcion ?? ''),
+          previousLote: String(row.previous_lote ?? row.previousLote ?? ''),
+          newLote: String(row.new_lote ?? row.newLote ?? ''),
+          previousCaducidad: String(row.previous_caducidad ?? row.previousCaducidad ?? ''),
+          newCaducidad: String(row.new_caducidad ?? row.newCaducidad ?? ''),
+          previousTalla: String(row.previous_talla ?? row.previousTalla ?? ''),
+          newTalla: String(row.new_talla ?? row.newTalla ?? ''),
+          previousCantidad: Number(row.previous_cantidad ?? row.previousCantidad ?? 0),
+          newCantidad: Number(row.new_cantidad ?? row.newCantidad ?? 0),
+          motivo: String(row.motivo ?? ''),
+          actorUid: String(row.actor_uid ?? row.actorUid ?? ''),
+          actorName: String(row.actor_name ?? row.actorName ?? 'Sin identificar'),
+          actorRole: String(row.actor_role ?? row.actorRole ?? ''),
+          createdAt: String(row.created_at ?? row.createdAt ?? new Date().toISOString()),
+        };
+      })
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   }
 
   async fetchSupabaseUsageMetrics(): Promise<SupabaseUsageMetrics> {

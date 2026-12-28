@@ -262,8 +262,10 @@ export function QrScannerSheet({ open, onClose, onDetected }: QrScannerSheetProp
                       id="scan-qr-input"
                       type="text"
                       autoFocus
+                      autoComplete="off"
                       autoCapitalize="none"
                       autoCorrect="off"
+                      spellCheck={false}
                       enterKeyHint="search"
                       value={scanInput}
                       onChange={handleInputChange}

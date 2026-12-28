@@ -1,15 +1,42 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { Download, ExternalLink, History, RefreshCw, Search, X } from 'lucide-react';
+import {
+  ArrowRight,
+  Download,
+  ExternalLink,
+  History,
+  RefreshCw,
+  Repeat,
+  Search,
+  X,
+} from 'lucide-react';
 import { warehouseRepository } from '../repositories/supabaseWarehouseAdapter';
-import { RACK_LETTERS, type AuditMovementEntry, type Locator, type RackLetter } from '../types/warehouse';
-import { exportAuditMovementsCsv } from '../utils/csvExport';
+import {
+  RACK_LETTERS,
+  type AuditMovementEntry,
+  type Locator,
+  type RackLetter,
+  type SkuChangeHistoryEntry,
+  type ZeroStockActionType,
+} from '../types/warehouse';
+import { exportAuditMovementsCsv, exportSkuChangeHistoryCsv } from '../utils/csvExport';
+import { normalizeSearchText } from '../utils/rackSearch';
+import { ROLE_LABELS } from '../utils/roles';
 import { extractRackLetter } from '../utils/validation';
-import { MovementsTrendLineChart } from './ui/Charts';
+import { HistoryKpiPanel } from './HistoryKpiPanel';
 import { Badge, EmptyState, Pagination } from './ui/Primitives';
+
+const GLOBAL_MOVEMENTS_LIMIT = 500;
+
+function formatRoleLabel(role: string): string {
+  const clean = role.trim();
+  if (!clean) return '';
+  return ROLE_LABELS[clean as keyof typeof ROLE_LABELS] ?? clean;
+}
 
 interface HistoryAuditViewProps {
   locators: Locator[];
+  allRacksLoaded?: boolean;
   onOpenMarbeteById: (locatorId: string) => void;
   onNotify: (type: 'success' | 'error' | 'info', text: string) => void;
 }
@@ -28,13 +55,18 @@ function formatAuditDate(iso: string): string {
 
 export function HistoryAuditView({
   locators,
+  allRacksLoaded = false,
   onOpenMarbeteById,
   onNotify,
 }: HistoryAuditViewProps) {
+  const [historyMode, setHistoryMode] = useState<'movimientos' | 'cambios_clave'>('movimientos');
   const [entries, setEntries] = useState<AuditMovementEntry[]>([]);
+  const [skuChanges, setSkuChanges] = useState<SkuChangeHistoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [skuChangesLoading, setSkuChangesLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<'todos' | 'descuento' | 'ajuste'>('todos');
+  const [skuActionFilter, setSkuActionFilter] = useState<'todos' | ZeroStockActionType>('todos');
   const [rackFilter, setRackFilter] = useState<RackLetter | 'TODOS'>('TODOS');
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(12);
@@ -57,12 +89,38 @@ export function HistoryAuditView({
     }
   }, [onNotify]);
 
+  const loadSkuChanges = useCallback(async () => {
+    setSkuChangesLoading(true);
+    try {
+      const rows = await warehouseRepository.fetchSkuChangeHistory();
+      setSkuChanges(rows);
+    } catch (err) {
+      onNotify(
+        'error',
+        err instanceof Error
+          ? err.message
+          : 'No se pudo cargar el historial de cambios de clave.'
+      );
+    } finally {
+      setSkuChangesLoading(false);
+    }
+  }, [onNotify]);
+
   useEffect(() => {
-    void loadHistory();
-  }, [loadHistory]);
+    if (historyMode === 'movimientos') {
+      void loadHistory();
+    } else {
+      void loadSkuChanges();
+    }
+  }, [historyMode, loadHistory, loadSkuChanges]);
+
+  const activeLocatorIds = useMemo(
+    () => new Set(locators.map((loc) => loc.id)),
+    [locators]
+  );
 
   const filteredEntries = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = normalizeSearchText(searchQuery);
     return entries.filter((item) => {
       if (typeFilter !== 'todos' && item.tipo !== typeFilter) return false;
       if (rackFilter !== 'TODOS' && extractRackLetter(item.ubicacion) !== rackFilter) {
@@ -70,45 +128,84 @@ export function HistoryAuditView({
       }
       if (!q) return true;
       return (
-        item.ubicacion.toLowerCase().includes(q) ||
-        item.sku.toLowerCase().includes(q) ||
-        item.pedido.toLowerCase().includes(q) ||
-        item.usuarioNombre.toLowerCase().includes(q) ||
-        item.responsableFijoSnapshot.toLowerCase().includes(q) ||
-        item.observaciones.toLowerCase().includes(q)
+        normalizeSearchText(item.ubicacion).includes(q) ||
+        normalizeSearchText(item.sku).includes(q) ||
+        normalizeSearchText(item.lote).includes(q) ||
+        normalizeSearchText(item.talla).includes(q) ||
+        normalizeSearchText(item.pedido).includes(q) ||
+        normalizeSearchText(item.usuarioNombre).includes(q) ||
+        normalizeSearchText(item.responsableFijoSnapshot).includes(q) ||
+        normalizeSearchText(item.observaciones).includes(q)
       );
     });
   }, [entries, searchQuery, typeFilter, rackFilter]);
 
+  const filteredSkuChanges = useMemo(() => {
+    const q = normalizeSearchText(searchQuery);
+    return skuChanges.filter((item) => {
+      if (skuActionFilter !== 'todos' && item.action !== skuActionFilter) return false;
+      if (rackFilter !== 'TODOS' && item.rack !== rackFilter) return false;
+      if (!q) return true;
+      return (
+        normalizeSearchText(item.ubicacion).includes(q) ||
+        normalizeSearchText(item.previousSku).includes(q) ||
+        normalizeSearchText(item.newSku).includes(q) ||
+        normalizeSearchText(item.previousDescripcion).includes(q) ||
+        normalizeSearchText(item.newDescripcion).includes(q) ||
+        normalizeSearchText(item.previousLote).includes(q) ||
+        normalizeSearchText(item.newLote).includes(q) ||
+        normalizeSearchText(item.previousTalla).includes(q) ||
+        normalizeSearchText(item.newTalla).includes(q) ||
+        normalizeSearchText(item.actorName).includes(q) ||
+        normalizeSearchText(formatRoleLabel(item.actorRole)).includes(q) ||
+        normalizeSearchText(item.motivo).includes(q)
+      );
+    });
+  }, [skuChanges, searchQuery, skuActionFilter, rackFilter]);
+
+  const skuChangeStats = useMemo(() => {
+    let restocks = 0;
+    let replacements = 0;
+    let cleared = 0;
+    for (const item of filteredSkuChanges) {
+      if (item.action === 'restock_same_sku') restocks += 1;
+      else if (item.action === 'clear_empty') cleared += 1;
+      else replacements += 1;
+    }
+    return { total: filteredSkuChanges.length, restocks, replacements, cleared };
+  }, [filteredSkuChanges]);
+
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, typeFilter, rackFilter, pageSize]);
+  }, [historyMode, searchQuery, typeFilter, skuActionFilter, rackFilter, pageSize]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredEntries.length / pageSize));
+  const activeListCount =
+    historyMode === 'movimientos' ? filteredEntries.length : filteredSkuChanges.length;
+  const totalPages = Math.max(1, Math.ceil(activeListCount / pageSize));
   const safePage = Math.min(currentPage, totalPages);
   const paginatedEntries = useMemo(() => {
     const start = (safePage - 1) * pageSize;
     return filteredEntries.slice(start, start + pageSize);
   }, [filteredEntries, safePage, pageSize]);
 
-  const stats = useMemo(() => {
-    let discountedPieces = 0;
-    let adjustmentsCount = 0;
-    for (const item of filteredEntries) {
-      if (item.tipo === 'descuento') {
-        discountedPieces += Math.abs(item.cantidad);
-      } else {
-        adjustmentsCount += 1;
-      }
-    }
-    return {
-      total: filteredEntries.length,
-      discountedPieces,
-      adjustmentsCount,
-    };
-  }, [filteredEntries]);
+  const paginatedSkuChanges = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredSkuChanges.slice(start, start + pageSize);
+  }, [filteredSkuChanges, safePage, pageSize]);
 
   const handleExportCsv = () => {
+    if (historyMode === 'cambios_clave') {
+      if (filteredSkuChanges.length === 0) {
+        onNotify('info', 'No hay cambios de clave para exportar.');
+        return;
+      }
+      exportSkuChangeHistoryCsv(filteredSkuChanges);
+      onNotify(
+        'success',
+        `Cambios de clave exportados (${filteredSkuChanges.length} registros).`
+      );
+      return;
+    }
     if (filteredEntries.length === 0) {
       onNotify('info', 'No hay movimientos para exportar.');
       return;
@@ -116,6 +213,8 @@ export function HistoryAuditView({
     exportAuditMovementsCsv(filteredEntries);
     onNotify('success', `Historial exportado (${filteredEntries.length} registros).`);
   };
+
+  const isActiveLoading = historyMode === 'movimientos' ? loading : skuChangesLoading;
 
   return (
     <div className="space-y-5 pb-10">
@@ -127,18 +226,20 @@ export function HistoryAuditView({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => void loadHistory()}
-            disabled={loading}
+            onClick={() =>
+              void (historyMode === 'movimientos' ? loadHistory() : loadSkuChanges())
+            }
+            disabled={isActiveLoading}
             className="min-h-[44px] px-3.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 text-slate-800 text-xs font-semibold flex items-center gap-2 cursor-pointer"
           >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-4 h-4 ${isActiveLoading ? 'animate-spin' : ''}`} />
             <span>Actualizar</span>
           </button>
 
           <button
             type="button"
             onClick={handleExportCsv}
-            disabled={loading || filteredEntries.length === 0}
+            disabled={isActiveLoading || activeListCount === 0}
             className="min-h-[44px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-2 cursor-pointer"
           >
             <Download className="w-4 h-4" />
@@ -147,29 +248,88 @@ export function HistoryAuditView({
         </div>
       </div>
 
-      {/* KPIs */}
-      <div className="grid grid-cols-3 gap-3 sm:gap-4">
-        <div className="bg-white rounded-2xl border border-slate-200/90 p-4">
-          <p className="text-xs text-slate-500">Movimientos</p>
-          <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-1">
-            {loading ? '—' : stats.total}
-          </p>
-        </div>
-        <div className="bg-white rounded-2xl border border-slate-200/90 p-4">
-          <p className="text-xs text-slate-500">Piezas surtidas</p>
-          <p className="font-mono text-2xl font-bold text-blue-700 tabular-nums mt-1">
-            {loading ? '—' : stats.discountedPieces}
-          </p>
-        </div>
-        <div className="bg-white rounded-2xl border border-slate-200/90 p-4">
-          <p className="text-xs text-slate-500">Ajustes</p>
-          <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-1">
-            {loading ? '—' : stats.adjustmentsCount}
-          </p>
-        </div>
+      {/* Selector de vista (solo usuarios especiales) */}
+      <div
+        role="tablist"
+        aria-label="Sección de historial"
+        className="inline-grid grid-cols-2 gap-1 p-1 rounded-2xl bg-slate-200/75 w-full sm:w-auto"
+      >
+        {(
+          [
+            { id: 'movimientos', label: 'Movimientos y KPIs', icon: History },
+            { id: 'cambios_clave', label: 'Cambios de clave', icon: Repeat },
+          ] as const
+        ).map((tab) => {
+          const Icon = tab.icon;
+          const active = historyMode === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setHistoryMode(tab.id)}
+              className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer ${
+                active
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Icon className="w-4 h-4 shrink-0" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
       </div>
 
-      <MovementsTrendLineChart entries={filteredEntries} loading={loading} />
+      {historyMode === 'movimientos' ? (
+        <>
+          {!loading && entries.length >= GLOBAL_MOVEMENTS_LIMIT && (
+            <div
+              role="status"
+              className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 text-xs font-medium"
+            >
+              Mostrando los {GLOBAL_MOVEMENTS_LIMIT} movimientos más recientes. Los indicadores,
+              filtros y la descarga CSV se calculan sobre ese límite.
+            </div>
+          )}
+          <HistoryKpiPanel
+            entries={filteredEntries}
+            loading={loading}
+            selectedRack={rackFilter}
+            searchQuery={searchQuery}
+            onSelectRack={setRackFilter}
+            onSelectSearch={setSearchQuery}
+          />
+        </>
+      ) : (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <div className="bg-white rounded-2xl border border-slate-200/90 p-4">
+            <p className="text-xs font-medium text-slate-500">Registros</p>
+            <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-1">
+              {skuChangesLoading ? '—' : skuChangeStats.total}
+            </p>
+          </div>
+          <div className="bg-white rounded-2xl border border-slate-200/90 p-4">
+            <p className="text-xs font-medium text-slate-500">Resurtidos</p>
+            <p className="font-mono text-2xl font-bold text-blue-700 tabular-nums mt-1">
+              {skuChangesLoading ? '—' : skuChangeStats.restocks}
+            </p>
+          </div>
+          <div className="bg-white rounded-2xl border border-slate-200/90 p-4">
+            <p className="text-xs font-medium text-slate-500">Cambios de SKU</p>
+            <p className="font-mono text-2xl font-bold text-emerald-700 tabular-nums mt-1">
+              {skuChangesLoading ? '—' : skuChangeStats.replacements}
+            </p>
+          </div>
+          <div className="bg-white rounded-2xl border border-slate-200/90 p-4">
+            <p className="text-xs font-medium text-slate-500">Vaciados</p>
+            <p className="font-mono text-2xl font-bold text-slate-700 tabular-nums mt-1">
+              {skuChangesLoading ? '—' : skuChangeStats.cleared}
+            </p>
+          </div>
+        </div>
+      )}
 
       <div className="bg-white rounded-2xl border border-slate-200/90 p-4 space-y-3">
         <div className="relative">
@@ -178,7 +338,11 @@ export function HistoryAuditView({
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Buscar pedido, ubicación, SKU o persona..."
+            placeholder={
+              historyMode === 'movimientos'
+                ? 'Buscar pedido, ubicación, SKU o persona...'
+                : 'Buscar ubicación, SKU anterior/nuevo, descripción o persona...'
+            }
             className="w-full min-h-[48px] pl-11 pr-10 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
           />
           {searchQuery && (
@@ -194,42 +358,82 @@ export function HistoryAuditView({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-          <div
-            role="tablist"
-            aria-label="Filtrar movimientos"
-            className="sm:col-span-8 grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100"
-          >
-            {(
-              [
-                { id: 'todos', label: 'Todos' },
-                { id: 'descuento', label: 'Descuentos' },
-                { id: 'ajuste', label: 'Ajustes' },
-              ] as const
-            ).map((tab) => {
-              const active = typeFilter === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setTypeFilter(tab.id)}
-                  className={`relative min-h-[40px] px-3 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
-                    active ? 'text-slate-900' : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="historyTypeTab"
-                      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                      className="absolute inset-0 bg-white rounded-lg shadow-sm"
-                    />
-                  )}
-                  <span className="relative z-10">{tab.label}</span>
-                </button>
-              );
-            })}
-          </div>
+          {historyMode === 'movimientos' ? (
+            <div
+              role="tablist"
+              aria-label="Filtrar movimientos"
+              className="sm:col-span-8 grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100"
+            >
+              {(
+                [
+                  { id: 'todos', label: 'Todos' },
+                  { id: 'descuento', label: 'Descuentos' },
+                  { id: 'ajuste', label: 'Ajustes' },
+                ] as const
+              ).map((tab) => {
+                const active = typeFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setTypeFilter(tab.id)}
+                    className={`relative min-h-[40px] px-3 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                      active ? 'text-slate-900' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="historyTypeTab"
+                        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                        className="absolute inset-0 bg-white rounded-lg shadow-sm"
+                      />
+                    )}
+                    <span className="relative z-10">{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div
+              role="tablist"
+              aria-label="Filtrar cambios de clave"
+              className="sm:col-span-8 grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-xl bg-slate-100"
+            >
+              {(
+                [
+                  { id: 'todos', label: 'Todos' },
+                  { id: 'restock_same_sku', label: 'Resurtido' },
+                  { id: 'replace_sku', label: 'Cambio SKU' },
+                  { id: 'clear_empty', label: 'Vaciado' },
+                ] as const
+              ).map((tab) => {
+                const active = skuActionFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setSkuActionFilter(tab.id)}
+                    className={`relative min-h-[40px] px-2.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      active ? 'text-slate-900' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="skuChangeFilterTab"
+                        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                        className="absolute inset-0 bg-white rounded-lg shadow-sm"
+                      />
+                    )}
+                    <span className="relative z-10">{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           <select
             aria-label="Filtrar por rack"
@@ -248,44 +452,168 @@ export function HistoryAuditView({
       </div>
 
       <div className="bg-white rounded-3xl border border-slate-200/90 overflow-hidden">
-        {loading ? (
-          <div className="p-5 space-y-3" aria-busy="true" aria-label="Cargando historial">
+        {historyMode === 'movimientos' ? (
+          loading ? (
+            <div className="p-5 space-y-3" aria-busy="true" aria-label="Cargando historial">
+              {[1, 2, 3, 4].map((n) => (
+                <div key={n} className="h-20 rounded-2xl skeleton-shimmer" />
+              ))}
+            </div>
+          ) : filteredEntries.length === 0 ? (
+            <EmptyState
+              icon={<History className="w-6 h-6" />}
+              title={
+                entries.length === 0
+                  ? 'Sin movimientos registrados'
+                  : 'Sin coincidencias'
+              }
+              description={
+                entries.length === 0
+                  ? 'Los descuentos y ajustes aparecerán aquí automáticamente.'
+                  : 'Prueba otro texto o quita el filtro.'
+              }
+              actionLabel={
+                entries.length > 0 && (searchQuery || typeFilter !== 'todos' || rackFilter !== 'TODOS')
+                  ? 'Ver todos'
+                  : undefined
+              }
+              onAction={() => {
+                setSearchQuery('');
+                setTypeFilter('todos');
+                setRackFilter('TODOS');
+              }}
+            />
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {paginatedEntries.map((entry, idx) => {
+                const isPositive = entry.cantidad > 0;
+                const deltaText = isPositive ? `+${entry.cantidad}` : `${entry.cantidad}`;
+                return (
+                  <motion.div
+                    key={`${entry.locatorId}-${entry.id}`}
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{
+                      duration: 0.2,
+                      delay: Math.min(idx * 0.025, 0.2),
+                      ease: [0.16, 1, 0.3, 1],
+                    }}
+                    className="p-4 sm:p-5 hover:bg-slate-50/80 transition-colors flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                        <span className="font-mono text-base font-bold text-slate-900 tabular-nums">
+                          {entry.ubicacion}
+                        </span>
+                        <span aria-hidden="true" className="text-slate-300">
+                          /
+                        </span>
+                        <span className="font-mono text-sm font-semibold text-blue-700">
+                          {entry.sku}
+                        </span>
+                        <Badge tone={entry.tipo === 'ajuste' ? 'neutral' : 'info'}>
+                          {entry.tipo === 'ajuste' ? 'Ajuste' : 'Descuento'}
+                        </Badge>
+                        <span className="font-mono text-xs font-semibold text-slate-800">
+                          {entry.pedido}
+                        </span>
+                      </div>
+
+                      <p className="text-xs text-slate-500">
+                        Por <strong className="text-slate-800">{entry.usuarioNombre}</strong>
+                        <span aria-hidden="true" className="mx-1.5">·</span>
+                        <span className="font-mono tabular-nums">{formatAuditDate(entry.createdAt)}</span>
+                      </p>
+
+                      {entry.observaciones && (
+                        <p className="text-xs text-slate-600">{entry.observaciones}</p>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between lg:justify-end gap-4 pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-100 shrink-0">
+                      <div className="text-left lg:text-right">
+                        <p
+                          className={`font-mono text-base font-bold tabular-nums ${
+                            isPositive ? 'text-emerald-700' : 'text-blue-700'
+                          }`}
+                        >
+                          {deltaText} pzs
+                        </p>
+                        <p className="font-mono text-xs text-slate-500 tabular-nums">
+                          {entry.saldoAnterior} → {entry.saldoResultante} pzs
+                        </p>
+                      </div>
+
+                      {allRacksLoaded && !activeLocatorIds.has(entry.locatorId) ? (
+                        <span className="min-h-[36px] px-3 rounded-xl bg-slate-100 text-slate-500 text-xs font-medium inline-flex items-center whitespace-nowrap">
+                          Eliminado
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onOpenMarbeteById(entry.locatorId)}
+                          className="min-h-[44px] px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                        >
+                          <span>Abrir</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </motion.div>
+                );
+              })}
+            </div>
+          )
+        ) : skuChangesLoading ? (
+          <div className="p-5 space-y-3" aria-busy="true" aria-label="Cargando cambios de clave">
             {[1, 2, 3, 4].map((n) => (
-              <div key={n} className="h-20 rounded-2xl skeleton-shimmer" />
+              <div key={n} className="h-24 rounded-2xl skeleton-shimmer" />
             ))}
           </div>
-        ) : filteredEntries.length === 0 ? (
+        ) : filteredSkuChanges.length === 0 ? (
           <EmptyState
-            icon={<History className="w-6 h-6" />}
+            icon={<Repeat className="w-6 h-6" />}
             title={
-              entries.length === 0
-                ? 'Sin movimientos registrados'
+              skuChanges.length === 0
+                ? 'Sin cambios de clave registrados'
                 : 'Sin coincidencias'
             }
             description={
-              entries.length === 0
-                ? 'Los descuentos y ajustes aparecerán aquí automáticamente.'
+              skuChanges.length === 0
+                ? 'Cuando un localizador se resurta, vacíe o cambie de SKU aparecerá aquí.'
                 : 'Prueba otro texto o quita el filtro.'
             }
             actionLabel={
-              entries.length > 0 && (searchQuery || typeFilter !== 'todos' || rackFilter !== 'TODOS')
+              skuChanges.length > 0 &&
+              (searchQuery || skuActionFilter !== 'todos' || rackFilter !== 'TODOS')
                 ? 'Ver todos'
                 : undefined
             }
             onAction={() => {
               setSearchQuery('');
-              setTypeFilter('todos');
+              setSkuActionFilter('todos');
               setRackFilter('TODOS');
             }}
           />
         ) : (
           <div className="divide-y divide-slate-100">
-            {paginatedEntries.map((entry, idx) => {
-              const isPositive = entry.cantidad > 0;
-              const deltaText = isPositive ? `+${entry.cantidad}` : `${entry.cantidad}`;
+            {paginatedSkuChanges.map((item, idx) => {
+              const badgeTone =
+                item.action === 'clear_empty'
+                  ? 'neutral'
+                  : item.action === 'replace_sku'
+                    ? 'info'
+                    : 'success';
+              const actionLabel =
+                item.action === 'clear_empty'
+                  ? 'Vaciado'
+                  : item.action === 'replace_sku'
+                    ? 'Cambio de SKU'
+                    : 'Resurtido mismo SKU';
+
               return (
                 <motion.div
-                  key={`${entry.locatorId}-${entry.id}`}
+                  key={item.id}
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{
@@ -295,58 +623,94 @@ export function HistoryAuditView({
                   }}
                   className="p-4 sm:p-5 hover:bg-slate-50/80 transition-colors flex flex-col lg:flex-row lg:items-center justify-between gap-3"
                 >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                  <div className="min-w-0 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       <span className="font-mono text-base font-bold text-slate-900 tabular-nums">
-                        {entry.ubicacion}
+                        {item.ubicacion}
                       </span>
-                      <span aria-hidden="true" className="text-slate-300">
-                        /
-                      </span>
-                      <span className="font-mono text-sm font-semibold text-blue-700">
-                        {entry.sku}
-                      </span>
-                      <Badge tone={entry.tipo === 'ajuste' ? 'neutral' : 'info'}>
-                        {entry.tipo === 'ajuste' ? 'Ajuste' : 'Descuento'}
-                      </Badge>
-                      <span className="font-mono text-xs font-semibold text-slate-800">
-                        {entry.pedido}
+                      <Badge tone={badgeTone}>{actionLabel}</Badge>
+                      <span className="text-[11px] font-medium text-slate-500">
+                        Origen: {item.source === 'edicion' ? 'Edición' : 'Agotado (0 pzs)'}
                       </span>
                     </div>
 
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs sm:text-sm font-mono font-bold">
+                      <span className="text-slate-700 break-all">
+                        {item.previousSku || 'Vacío'}
+                      </span>
+                      <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      <span
+                        className={
+                          item.newSku ? 'text-blue-700 break-all' : 'text-slate-500'
+                        }
+                      >
+                        {item.newSku || 'Vacío'}
+                      </span>
+                    </div>
+
+                    {(item.previousDescripcion || item.newDescripcion) && (
+                      <p className="text-xs text-slate-600 break-words">
+                        {item.action === 'replace_sku' &&
+                        item.previousDescripcion !== item.newDescripcion
+                          ? `${item.previousDescripcion || 'Sin descripción'} → ${item.newDescripcion || 'Sin descripción'}`
+                          : item.newDescripcion || item.previousDescripcion}
+                      </p>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-slate-500 tabular-nums">
+                      {(item.previousLote || item.newLote) && (
+                        <span>
+                          Lote: {item.previousLote || '—'} → {item.newLote || '—'}
+                        </span>
+                      )}
+                      {(item.previousCaducidad || item.newCaducidad) && (
+                        <span>
+                          Cad: {item.previousCaducidad || '—'} → {item.newCaducidad || '—'}
+                        </span>
+                      )}
+                      {(item.previousTalla || item.newTalla) && (
+                        <span>
+                          Talla: {item.previousTalla || '—'} → {item.newTalla || '—'}
+                        </span>
+                      )}
+                    </div>
+
                     <p className="text-xs text-slate-500">
-                      Por <strong className="text-slate-800">{entry.usuarioNombre}</strong>
+                      Por <strong className="text-slate-800">{item.actorName}</strong>
+                      {item.actorRole ? ` (${formatRoleLabel(item.actorRole)})` : ''}
                       <span aria-hidden="true" className="mx-1.5">·</span>
-                      <span className="font-mono tabular-nums">{formatAuditDate(entry.createdAt)}</span>
+                      <span className="font-mono tabular-nums">
+                        {formatAuditDate(item.createdAt)}
+                      </span>
                     </p>
 
-                    {entry.observaciones && (
-                      <p className="text-xs text-slate-600">{entry.observaciones}</p>
+                    {item.motivo && (
+                      <p className="text-xs text-slate-600 break-words">{item.motivo}</p>
                     )}
                   </div>
 
                   <div className="flex items-center justify-between lg:justify-end gap-4 pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-100 shrink-0">
-                    <div className="text-left lg:text-right">
-                      <p
-                        className={`font-mono text-base font-bold tabular-nums ${
-                          isPositive ? 'text-emerald-700' : 'text-blue-700'
-                        }`}
-                      >
-                        {deltaText} pzs
-                      </p>
-                      <p className="font-mono text-xs text-slate-500 tabular-nums">
-                        {entry.saldoAnterior} → {entry.saldoResultante} pzs
+                    <div className="text-left lg:text-right font-mono tabular-nums">
+                      <p className="text-sm font-bold text-slate-900">
+                        {item.previousCantidad} → {item.newCantidad} pzs
                       </p>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => onOpenMarbeteById(entry.locatorId)}
-                      className="min-h-[44px] px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-                    >
-                      <span>Abrir</span>
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </button>
+                    {item.locatorId &&
+                      (allRacksLoaded && !activeLocatorIds.has(item.locatorId) ? (
+                        <span className="min-h-[36px] px-3 rounded-xl bg-slate-100 text-slate-500 text-xs font-medium inline-flex items-center whitespace-nowrap">
+                          Eliminado
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onOpenMarbeteById(item.locatorId)}
+                          className="min-h-[44px] px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                        >
+                          <span>Abrir</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </button>
+                      ))}
                   </div>
                 </motion.div>
               );
@@ -357,7 +721,7 @@ export function HistoryAuditView({
 
       <Pagination
         currentPage={safePage}
-        totalItems={filteredEntries.length}
+        totalItems={activeListCount}
         pageSize={pageSize}
         onPageChange={setCurrentPage}
         onPageSizeChange={setPageSize}

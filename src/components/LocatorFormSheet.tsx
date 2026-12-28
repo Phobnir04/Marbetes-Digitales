@@ -9,7 +9,12 @@ import {
   type RackLetter,
   type UpdateLocatorInput,
 } from '../types/warehouse';
-import { getExpirationStatus } from '../utils/expiration';
+import {
+  formatCaducidadDisplay,
+  formatCaducidadInputMask,
+  getExpirationStatus,
+  normalizeCaducidadMonthYear,
+} from '../utils/expiration';
 import {
   BLUEPRINT_LIMITS,
   extractBayNumber,
@@ -86,7 +91,9 @@ export function LocatorFormSheet({
   const [serverError, setServerError] = useState<string | null>(null);
   const [shaking, setShaking] = useState(false);
 
-  const [asyncCheckState, setAsyncCheckState] = useState<'idle' | 'checking' | 'available' | 'taken'>('idle');
+  const [asyncCheckState, setAsyncCheckState] = useState<
+    'idle' | 'checking' | 'available' | 'taken' | 'error'
+  >('idle');
   const [showSkuSuggestions, setShowSkuSuggestions] = useState(false);
   const [showRespSuggestions, setShowRespSuggestions] = useState(false);
 
@@ -134,7 +141,7 @@ export function LocatorFormSheet({
       setBayNum(bay >= 1 && bay <= TOTAL_BAYS_PER_RACK ? bay : 1);
       setSku(editingLocator.sku);
       setLote(editingLocator.lote);
-      setCaducidad(editingLocator.caducidad);
+      setCaducidad(formatCaducidadDisplay(editingLocator.caducidad));
       if (!editingLocator.talla.trim()) {
         setTallaOption('No aplica');
         setCustomTalla('');
@@ -185,7 +192,7 @@ export function LocatorFormSheet({
       if (templateLocator) {
         setSku(templateLocator.sku);
         setLote(templateLocator.lote);
-        setCaducidad(templateLocator.caducidad);
+        setCaducidad(formatCaducidadDisplay(templateLocator.caducidad));
         if (!templateLocator.talla.trim()) {
           setTallaOption('No aplica');
           setCustomTalla('');
@@ -325,7 +332,7 @@ export function LocatorFormSheet({
           if (!cancelled) setAsyncCheckState(ok ? 'available' : 'taken');
         })
         .catch(() => {
-          if (!cancelled) setAsyncCheckState('idle');
+          if (!cancelled) setAsyncCheckState('error');
         });
     }, 240);
 
@@ -461,7 +468,7 @@ export function LocatorFormSheet({
           ubicacion,
           sku: normalizeSku(sku),
           lote,
-          caducidad,
+          caducidad: normalizeCaducidadMonthYear(caducidad),
           talla: effectiveTalla,
           cantidadInicial,
           saldoActual,
@@ -473,7 +480,7 @@ export function LocatorFormSheet({
           ubicacion,
           sku: normalizeSku(sku),
           lote,
-          caducidad,
+          caducidad: normalizeCaducidadMonthYear(caducidad),
           talla: effectiveTalla,
           cantidadInicial,
           responsableFijo,
@@ -770,6 +777,10 @@ export function LocatorFormSheet({
                         <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-700" />
                         Verificando SKU en {ubicacion}...
                       </p>
+                    ) : asyncCheckState === 'error' ? (
+                      <p className="text-xs font-medium text-amber-700">
+                        No se pudo verificar disponibilidad ahora. Se validará al guardar.
+                      </p>
                     ) : null}
                   </div>
 
@@ -997,11 +1008,15 @@ export function LocatorFormSheet({
                     </div>
                     <input
                       id="loc-caducidad"
-                      type="date"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={7}
+                      autoComplete="off"
+                      placeholder="MM/AAAA"
                       value={caducidad}
                       onBlur={() => setTouched((prev) => ({ ...prev, caducidad: true }))}
                       onChange={(e) => {
-                        setCaducidad(e.target.value);
+                        setCaducidad(formatCaducidadInputMask(e.target.value));
                         setTouched((prev) => ({ ...prev, caducidad: true }));
                       }}
                       className={`w-full min-h-[48px] px-4 rounded-xl border font-mono text-sm focus:outline-none focus:ring-2 ${

@@ -54,7 +54,7 @@ export function RelocateProductModal({
   const isPicker = currentUser.role === 'picker';
 
   const [destRack, setDestRack] = useState<RackLetter>('A');
-  const [destBay, setDestBay] = useState('01');
+  const [destBay, setDestBay] = useState('');
   const [scanInput, setScanInput] = useState('');
   const [scanError, setScanError] = useState<string | null>(null);
 
@@ -70,11 +70,20 @@ export function RelocateProductModal({
   const onCheckDestinationRef = useRef(onCheckDestination);
   onCheckDestinationRef.current = onCheckDestination;
 
+  const activeLocatorIdRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (!locator) return;
+    if (!locator) {
+      activeLocatorIdRef.current = null;
+      return;
+    }
+    if (activeLocatorIdRef.current === locator.id) {
+      return;
+    }
+    activeLocatorIdRef.current = locator.id;
     const originRack = extractRackLetter(locator.ubicacion);
     setDestRack(originRack);
-    setDestBay('01');
+    setDestBay('');
     setScanInput('');
     setScanError(null);
     setDestCheck(null);
@@ -96,11 +105,11 @@ export function RelocateProductModal({
   }, [locator, submitting, onClose]);
 
   const destUbicacion = useMemo(
-    () => formatUbicacionCode(destRack, Number(destBay) || 1),
+    () => (destBay ? formatUbicacionCode(destRack, Number(destBay)) : ''),
     [destRack, destBay]
   );
 
-  const isSameLocation = Boolean(locator && destUbicacion === locator.ubicacion);
+  const isSameLocation = Boolean(locator && destUbicacion && destUbicacion === locator.ubicacion);
 
   const runDestinationCheck = useCallback(async (targetUbicacion: string) => {
     const seq = ++checkRequestSeqRef.current;
@@ -128,7 +137,7 @@ export function RelocateProductModal({
 
   useEffect(() => {
     if (!locator) return;
-    if (isSameLocation) {
+    if (!destUbicacion || isSameLocation) {
       checkRequestSeqRef.current += 1;
       setChecking(false);
       setDestCheck(null);
@@ -190,6 +199,7 @@ export function RelocateProductModal({
 
   const canConfirm = Boolean(
     locator &&
+      destUbicacion &&
       !isSameLocation &&
       !checking &&
       !checkError &&
@@ -319,6 +329,10 @@ export function RelocateProductModal({
                 <input
                   id="relocate-scan-input"
                   type="text"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
                   value={scanInput}
                   onChange={(e) => handleScanChange(e.target.value)}
                   onKeyDown={(e) => {
@@ -385,6 +399,7 @@ export function RelocateProductModal({
                   disabled={submitting}
                   className="w-full min-h-[46px] px-3 rounded-xl border border-slate-300 bg-white font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
                 >
+                  <option value="">Selecciona...</option>
                   {BAY_OPTIONS.map((b) => (
                     <option key={b} value={b}>
                       {b}
@@ -406,13 +421,20 @@ export function RelocateProductModal({
               <div className="text-right min-w-0">
                 <p className="text-[11px] text-slate-400">Destino</p>
                 <p className="font-mono text-base sm:text-lg font-bold text-blue-300">
-                  {destUbicacion}
+                  {destUbicacion || 'Por elegir'}
                 </p>
               </div>
             </div>
 
             {/* Estado en vivo del localizador de destino */}
-            {isSameLocation ? (
+            {!destUbicacion ? (
+              <div className="p-3.5 rounded-2xl bg-slate-100 border border-slate-200 text-slate-700 text-xs sm:text-sm flex items-center gap-2.5">
+                <MapPin className="w-4 h-4 shrink-0 text-slate-500" />
+                <span>
+                  Escanea un QR o selecciona rack y columna de destino para verificar disponibilidad.
+                </span>
+              </div>
+            ) : isSameLocation ? (
               <div className="p-3.5 rounded-2xl bg-slate-100 border border-slate-200 text-slate-700 text-xs sm:text-sm flex items-center gap-2.5">
                 <MapPin className="w-4 h-4 shrink-0 text-slate-500" />
                 <span>

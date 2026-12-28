@@ -16,6 +16,7 @@ import { warehouseRepository } from './repositories/supabaseWarehouseAdapter';
 import {
   RACK_LETTERS,
   type ActiveTab,
+  type AdminUpdateUserInput,
   type AssignResponsibleRangeInput,
   type AssignResponsibleRangeResult,
   type AssignSkuRangeInput,
@@ -604,13 +605,23 @@ function WarehouseWorkspace() {
       } else if (delta.locator) {
         const nextLoc = delta.locator;
         setLocators((prev) => {
-          const exists = prev.some((l) => l.id === nextLoc.id);
+          const existing = prev.find((l) => l.id === nextLoc.id);
           const rackLoaded =
             allRacksLoadedRef.current || loadedRacksRef.current.has(nextLoc.rack);
-          if (!exists && !rackLoaded) return prev;
-          const next = exists
-            ? prev.map((l) => (l.id === nextLoc.id ? nextLoc : l))
-            : [...prev, nextLoc];
+          if (!existing && !rackLoaded) return prev;
+          const mergedLoc: Locator =
+            delta.partial && existing
+              ? {
+                  ...nextLoc,
+                  responsableFijo: existing.responsableFijo,
+                  movimientosCount: existing.movimientosCount,
+                  createdBy: existing.createdBy,
+                  updatedBy: existing.updatedBy,
+                }
+              : nextLoc;
+          const next = existing
+            ? prev.map((l) => (l.id === mergedLoc.id ? mergedLoc : l))
+            : [...prev, mergedLoc];
           return next.sort(compareLocators);
         });
       }
@@ -999,6 +1010,29 @@ function WarehouseWorkspace() {
   };
 
   const handleBulkImportLocators = async (items: CreateLocatorInput[]): Promise<number> => {
+    try {
+      const bulkCreated = await warehouseRepository.createLocatorsBulk(items);
+      if (bulkCreated.length > 0) {
+        setLocators((prev) => [...prev, ...bulkCreated].sort(compareLocators));
+        summaryStaleRef.current = true;
+        pushSnackbar(
+          'success',
+          `${bulkCreated.length} localizador${bulkCreated.length === 1 ? '' : 'es'} importado${bulkCreated.length === 1 ? '' : 's'} de forma atómica.`
+        );
+      }
+      return bulkCreated.length;
+    } catch (bulkErr) {
+      const msg = bulkErr instanceof Error ? bulkErr.message : String(bulkErr);
+      const missingRpc =
+        msg.includes('Could not find the function') ||
+        msg.includes('PGRST202') ||
+        msg.includes('Falta ejecutar el código SQL');
+      if (!missingRpc) {
+        pushSnackbar('error', `Importación cancelada sin cambios parciales: ${msg}`);
+        return 0;
+      }
+    }
+
     const createdList: Locator[] = [];
     let failedCount = 0;
     let firstError = '';
@@ -1134,6 +1168,34 @@ function WarehouseWorkspace() {
       pushSnackbar('success', `Usuario @${updated.username} actualizado.`);
     } catch (err) {
       pushSnackbar('error', err instanceof Error ? err.message : 'No se pudo actualizar el usuario.');
+      throw err;
+    }
+  };
+
+  const handleAdminUpdateUser = async (targetUid: string, input: AdminUpdateUserInput) => {
+    try {
+      const updated = await warehouseRepository.adminUpdateUser(targetUid, input);
+      setTeamUsers((prev) =>
+        prev
+          .map((u) => (u.uid === updated.uid ? updated : u))
+          .sort((a, b) => a.displayName.localeCompare(b.displayName, 'es'))
+      );
+      if (userProfile && updated.uid === userProfile.uid) {
+        setUserProfile(updated);
+        userProfileRef.current = updated;
+      }
+      const changedPass = Boolean(input.password && input.password.length > 0);
+      pushSnackbar(
+        'success',
+        changedPass
+          ? `Datos y contraseña de @${updated.username} actualizados.`
+          : `Datos de @${updated.username} actualizados.`
+      );
+    } catch (err) {
+      pushSnackbar(
+        'error',
+        err instanceof Error ? err.message : 'No se pudieron actualizar los datos del usuario.'
+      );
       throw err;
     }
   };
@@ -1397,6 +1459,7 @@ function WarehouseWorkspace() {
       const currentUser = userProfileRef.current;
       if (currentUser) {
         markRelocateAlertAcknowledged(currentUser.uid, eventId);
+        void warehouseRepository.acknowledgeRelocateAlert(eventId).catch(() => undefined);
       }
       setBlockingAlerts((prev) => prev.filter((item) => item.id !== eventId));
       if (openUbicacion) {
@@ -1782,6 +1845,7 @@ function WarehouseWorkspace() {
                   rackCountsOverride={rackCountsOverride}
                   totalAllCountOverride={totalAllCountOverride}
                   onSelectedRackChange={setSelectedRack}
+                  onRequestAllRacks={() => ensureRackLoaded('TODOS', false, true)}
                   onRefresh={handleRefreshRack}
                   onOpenRangeCreate={
                     permissions.canCreateLocators ? handleOpenRangeModal : undefined
@@ -1810,6 +1874,7 @@ function WarehouseWorkspace() {
               {visibleTab === 'historial' && permissions.canViewHistory && (
                 <HistoryAuditView
                   locators={locators}
+                  allRacksLoaded={allRacksLoaded}
                   onOpenMarbeteById={handleScanLocatorRef}
                   onNotify={pushSnackbar}
                 />
@@ -1822,6 +1887,9 @@ function WarehouseWorkspace() {
                   teamUsers={teamUsers}
                   onCreateUser={handleCreateUser}
                   onUpdateUser={handleUpdateUser}
+                  onAdminUpdateUser={
+                    userProfile.role === 'admin' ? handleAdminUpdateUser : undefined
+                  }
                   onSignOut={handleSignOut}
                   onFetchUsageMetrics={
                     userProfile.role === 'admin'
@@ -1861,7 +1929,9 @@ function WarehouseWorkspace() {
               }}
               aria-label="Nuevo localizador"
               title="Nuevo localizador"
-              className="fixed bottom-20 right-4 md:bottom-8 md:right-8 z-40 w-14 h-14 rounded-2xl bg-blue-700 hover:bg-blue-800 text-white shadow-lg shadow-blue-900/25 flex items-center justify-center cursor-pointer"
+              className={`fixed bottom-20 ${
+                isApkMode ? 'left-4 md:left-8' : 'right-4 md:right-8'
+              } md:bottom-8 z-40 w-14 h-14 rounded-2xl bg-blue-700 hover:bg-blue-800 text-white shadow-lg shadow-blue-900/25 flex items-center justify-center cursor-pointer`}
             >
               <Plus className="w-6 h-6" />
             </motion.button>

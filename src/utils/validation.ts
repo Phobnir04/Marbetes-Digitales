@@ -1,4 +1,5 @@
 import { RACK_LETTERS, type CreateLocatorInput, type Locator, type RackLetter } from '../types/warehouse';
+import { normalizeCaducidadMonthYear } from './expiration';
 
 // Límites de validación para localizadores Racks A-L (sincronizados con Supabase)
 export const BLUEPRINT_LIMITS = {
@@ -95,6 +96,14 @@ export function normalizeCsvDate(raw: string): string {
   ) {
     return '';
   }
+  // Convierte YYYY/MM/DD o YYYY-MM-DD (acepta mes/día de 1 o 2 dígitos)
+  const ymd = /^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/.exec(trimmed);
+  if (ymd) {
+    const year = ymd[1];
+    const month = ymd[2].padStart(2, '0');
+    const day = ymd[3].padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
   // Convierte DD/MM/YYYY o DD-MM-YYYY común de Excel es-MX a AAAA-MM-DD
   const dmy = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(trimmed);
   if (dmy) {
@@ -102,6 +111,19 @@ export function normalizeCsvDate(raw: string): string {
     const month = dmy[2].padStart(2, '0');
     const year = dmy[3];
     return `${year}-${month}-${day}`;
+  }
+  // Convierte DD/MM/AA o DD-MM-AA (asume siglo 2000) a AAAA-MM-DD
+  const dmyShort = /^(\d{1,2})[/-](\d{1,2})[/-](\d{2})$/.exec(trimmed);
+  if (dmyShort) {
+    const day = dmyShort[1].padStart(2, '0');
+    const month = dmyShort[2].padStart(2, '0');
+    const year = `20${dmyShort[3]}`;
+    return `${year}-${month}-${day}`;
+  }
+  // Convierte MM/AAAA, MM-AAAA, AAAA/MM o AAAA-MM al último día del mes
+  const monthNormalized = normalizeCaducidadMonthYear(trimmed);
+  if (monthNormalized !== trimmed) {
+    return monthNormalized;
   }
   return trimmed;
 }
@@ -179,7 +201,7 @@ export function validateLocatorForm(
   const ubicacion = normalizeUbicacion(input.ubicacion);
   const sku = normalizeSku(input.sku);
   const lote = input.lote.trim();
-  const caducidad = input.caducidad.trim();
+  const caducidad = normalizeCaducidadMonthYear(input.caducidad.trim());
   const talla = input.talla.trim();
   const responsable = input.responsableFijo.trim();
   const descripcion = (input.descripcion ?? '').trim();
@@ -214,7 +236,7 @@ export function validateLocatorForm(
   }
 
   if (caducidad && !isValidCalendarDate(caducidad)) {
-    errors.caducidad = 'Usa una fecha real válida (AAAA-MM-DD).';
+    errors.caducidad = 'Usa formato MM/AAAA (ej. 09/2030).';
   }
 
   if (talla.length > BLUEPRINT_LIMITS.TALLA_MAX) {
@@ -260,7 +282,7 @@ export function sanitizeLocatorPayload(raw: CreateLocatorInput): CreateLocatorIn
     ubicacion: normalizeUbicacion(raw.ubicacion).slice(0, BLUEPRINT_LIMITS.UBICACION_MAX),
     sku: normalizeSku(raw.sku).slice(0, BLUEPRINT_LIMITS.SKU_MAX),
     lote: raw.lote.trim().slice(0, BLUEPRINT_LIMITS.LOTE_MAX),
-    caducidad: raw.caducidad.trim().slice(0, 10),
+    caducidad: normalizeCaducidadMonthYear(raw.caducidad.trim()).slice(0, 10),
     talla: raw.talla.trim().slice(0, BLUEPRINT_LIMITS.TALLA_MAX),
     cantidadInicial: Math.max(1, Math.min(BLUEPRINT_LIMITS.CANTIDAD_MAX, Math.trunc(raw.cantidadInicial))),
     responsableFijo: raw.responsableFijo.trim().slice(0, BLUEPRINT_LIMITS.RESPONSABLE_MAX),

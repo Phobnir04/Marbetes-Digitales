@@ -14,6 +14,10 @@ export const supabase = createClient(SUPABASE_BASE_URL, SUPABASE_ANON_KEY, {
 
 const USAGE_BUFFER_KEY = 'marbete_rpc_usage_buffer_v1';
 const FLUSH_THRESHOLD = 20;
+const RPC_TIMEOUT_MS = 15_000;
+const USAGE_FLUSH_TIMEOUT_MS = 8_000;
+const MAX_USAGE_CALLS = 500;
+const MAX_USAGE_EGRESS_BYTES = 52_428_800;
 
 interface UsageBuffer {
   rpcCalls: number;
@@ -23,40 +27,59 @@ interface UsageBuffer {
   realtimeEvents: number;
 }
 
+const EMPTY_USAGE_BUFFER: UsageBuffer = {
+  rpcCalls: 0,
+  readCalls: 0,
+  writeCalls: 0,
+  egressBytes: 0,
+  realtimeEvents: 0,
+};
+
+function clampUsageBuffer(buf: Partial<UsageBuffer>): UsageBuffer {
+  return {
+    rpcCalls: Math.min(MAX_USAGE_CALLS, Math.max(0, Math.trunc(Number(buf.rpcCalls) || 0))),
+    readCalls: Math.min(MAX_USAGE_CALLS, Math.max(0, Math.trunc(Number(buf.readCalls) || 0))),
+    writeCalls: Math.min(MAX_USAGE_CALLS, Math.max(0, Math.trunc(Number(buf.writeCalls) || 0))),
+    egressBytes: Math.min(
+      MAX_USAGE_EGRESS_BYTES,
+      Math.max(0, Math.trunc(Number(buf.egressBytes) || 0))
+    ),
+    realtimeEvents: Math.min(
+      MAX_USAGE_CALLS,
+      Math.max(0, Math.trunc(Number(buf.realtimeEvents) || 0))
+    ),
+  };
+}
+
 let usageTrackingDisabled = false;
 let flushInFlight: Promise<void> | null = null;
 let visibilityHookAttached = false;
 
 function readUsageBuffer(): UsageBuffer {
   if (typeof window === 'undefined') {
-    return { rpcCalls: 0, readCalls: 0, writeCalls: 0, egressBytes: 0, realtimeEvents: 0 };
+    return { ...EMPTY_USAGE_BUFFER };
   }
   try {
     const raw = window.localStorage.getItem(USAGE_BUFFER_KEY);
     if (!raw) {
-      return { rpcCalls: 0, readCalls: 0, writeCalls: 0, egressBytes: 0, realtimeEvents: 0 };
+      return { ...EMPTY_USAGE_BUFFER };
     }
     const parsed = JSON.parse(raw) as Partial<UsageBuffer>;
-    return {
-      rpcCalls: Math.max(0, Math.trunc(Number(parsed.rpcCalls) || 0)),
-      readCalls: Math.max(0, Math.trunc(Number(parsed.readCalls) || 0)),
-      writeCalls: Math.max(0, Math.trunc(Number(parsed.writeCalls) || 0)),
-      egressBytes: Math.max(0, Math.trunc(Number(parsed.egressBytes) || 0)),
-      realtimeEvents: Math.max(0, Math.trunc(Number(parsed.realtimeEvents) || 0)),
-    };
+    return clampUsageBuffer(parsed);
   } catch {
-    return { rpcCalls: 0, readCalls: 0, writeCalls: 0, egressBytes: 0, realtimeEvents: 0 };
+    return { ...EMPTY_USAGE_BUFFER };
   }
 }
 
 function writeUsageBuffer(buf: UsageBuffer): void {
   if (typeof window === 'undefined') return;
   try {
-    const total = buf.rpcCalls + buf.realtimeEvents;
-    if (total === 0 && buf.egressBytes === 0) {
+    const clamped = clampUsageBuffer(buf);
+    const total = clamped.rpcCalls + clamped.realtimeEvents;
+    if (total === 0 && clamped.egressBytes === 0) {
       window.localStorage.removeItem(USAGE_BUFFER_KEY);
     } else {
-      window.localStorage.setItem(USAGE_BUFFER_KEY, JSON.stringify(buf));
+      window.localStorage.setItem(USAGE_BUFFER_KEY, JSON.stringify(clamped));
     }
   } catch {
     // ignore storage errors
@@ -79,6 +102,19 @@ function ensureVisibilityFlushHook(): void {
   });
 }
 
+function restoreUsageBuffer(current: UsageBuffer): void {
+  const latest = readUsageBuffer();
+  writeUsageBuffer(
+    clampUsageBuffer({
+      rpcCalls: latest.rpcCalls + current.rpcCalls,
+      readCalls: latest.readCalls + current.readCalls,
+      writeCalls: latest.writeCalls + current.writeCalls,
+      egressBytes: latest.egressBytes + current.egressBytes,
+      realtimeEvents: latest.realtimeEvents + current.realtimeEvents,
+    })
+  );
+}
+
 export async function flushUsageBuffer(keepalive = false): Promise<void> {
   if (usageTrackingDisabled || typeof window === 'undefined') return;
   if (flushInFlight) return flushInFlight;
@@ -88,29 +124,27 @@ export async function flushUsageBuffer(keepalive = false): Promise<void> {
     return;
   }
 
-  writeUsageBuffer({
-    rpcCalls: 0,
-    readCalls: 0,
-    writeCalls: 0,
-    egressBytes: 0,
-    realtimeEvents: 0,
-  });
+  writeUsageBuffer({ ...EMPTY_USAGE_BUFFER });
 
   const endpoint = `${SUPABASE_BASE_URL}/rest/v1/rpc/warehouse_usage_track_batch`;
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), USAGE_FLUSH_TIMEOUT_MS);
+
   const run = fetch(endpoint, {
     method: 'POST',
     keepalive,
+    signal: controller.signal,
     headers: {
       'Content-Type': 'application/json',
       apikey: SUPABASE_ANON_KEY,
       Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
     },
     body: JSON.stringify({
-      p_rpc_calls: Math.min(500, current.rpcCalls),
-      p_read_calls: Math.min(500, current.readCalls),
-      p_write_calls: Math.min(500, current.writeCalls),
-      p_egress_bytes: Math.min(52428800, current.egressBytes),
-      p_realtime_events: Math.min(500, current.realtimeEvents),
+      p_rpc_calls: Math.min(MAX_USAGE_CALLS, current.rpcCalls),
+      p_read_calls: Math.min(MAX_USAGE_CALLS, current.readCalls),
+      p_write_calls: Math.min(MAX_USAGE_CALLS, current.writeCalls),
+      p_egress_bytes: Math.min(MAX_USAGE_EGRESS_BYTES, current.egressBytes),
+      p_realtime_events: Math.min(MAX_USAGE_CALLS, current.realtimeEvents),
     }),
   })
     .then(async (res) => {
@@ -124,28 +158,14 @@ export async function flushUsageBuffer(keepalive = false): Promise<void> {
           usageTrackingDisabled = true;
           return;
         }
-        // restore buffer for transient error
-        const latest = readUsageBuffer();
-        writeUsageBuffer({
-          rpcCalls: latest.rpcCalls + current.rpcCalls,
-          readCalls: latest.readCalls + current.readCalls,
-          writeCalls: latest.writeCalls + current.writeCalls,
-          egressBytes: latest.egressBytes + current.egressBytes,
-          realtimeEvents: latest.realtimeEvents + current.realtimeEvents,
-        });
+        restoreUsageBuffer(current);
       }
     })
     .catch(() => {
-      const latest = readUsageBuffer();
-      writeUsageBuffer({
-        rpcCalls: latest.rpcCalls + current.rpcCalls,
-        readCalls: latest.readCalls + current.readCalls,
-        writeCalls: latest.writeCalls + current.writeCalls,
-        egressBytes: latest.egressBytes + current.egressBytes,
-        realtimeEvents: latest.realtimeEvents + current.realtimeEvents,
-      });
+      restoreUsageBuffer(current);
     })
     .finally(() => {
+      window.clearTimeout(timeoutId);
       flushInFlight = null;
     });
 
@@ -202,11 +222,15 @@ export async function callSupabaseRpc<T>(
   params: Record<string, unknown>
 ): Promise<T> {
   const endpoint = `${SUPABASE_BASE_URL}/rest/v1/rpc/${encodeURIComponent(fnName)}`;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), RPC_TIMEOUT_MS);
 
   let response: Response;
+  let rawText: string;
   try {
     response = await fetch(endpoint, {
       method: 'POST',
+      signal: controller.signal,
       headers: {
         'Content-Type': 'application/json',
         apikey: SUPABASE_ANON_KEY,
@@ -214,11 +238,17 @@ export async function callSupabaseRpc<T>(
       },
       body: JSON.stringify(params),
     });
-  } catch {
+    rawText = await response.text();
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error(
+        'Tiempo de espera agotado al conectar con Supabase. Verifica tu red e intenta de nuevo.'
+      );
+    }
     throw new Error('Sin conexión con Supabase. Verifica tu red e intenta de nuevo.');
+  } finally {
+    clearTimeout(timeoutId);
   }
-
-  const rawText = await response.text();
   const payloadBytes =
     typeof TextEncoder !== 'undefined'
       ? new TextEncoder().encode(rawText).length

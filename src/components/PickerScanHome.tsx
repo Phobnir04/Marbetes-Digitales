@@ -10,7 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import type { PickerProductSearchResult, UserProfile } from '../types/warehouse';
-import { getExpirationStatus } from '../utils/expiration';
+import { formatCaducidadDisplay, getExpirationStatus } from '../utils/expiration';
 import { getRackPositionLabel } from '../utils/qrLabelHelpers';
 import { Checkbox } from './ui/Primitives';
 
@@ -359,7 +359,7 @@ export function PickerScanHome({
                                   : 'text-slate-800'
                             }`}
                           >
-                            {item.caducidad}
+                            {formatCaducidadDisplay(item.caducidad)}
                             {exp.status !== 'ok' ? ` · ${exp.label}` : ''}
                           </span>
                         </span>

@@ -1,7 +1,7 @@
 import { motion } from 'motion/react';
 import { ChevronRight } from 'lucide-react';
 import type { Locator } from '../types/warehouse';
-import { getExpirationStatus } from '../utils/expiration';
+import { formatCaducidadDisplay, getExpirationStatus } from '../utils/expiration';
 import { isLocatorEmpty } from '../utils/validation';
 import { Badge } from './ui/Primitives';
 
@@ -21,7 +21,7 @@ export function LocatorCard({ ubicacion, items, onOpenMarbete, index }: LocatorC
     const metaParts = [
       locator.lote ? `Lote ${locator.lote}` : '',
       locator.talla ? `Talla ${locator.talla}` : '',
-      locator.caducidad ? `Cad. ${locator.caducidad}` : '',
+      locator.caducidad ? `Cad. ${formatCaducidadDisplay(locator.caducidad)}` : '',
     ].filter(Boolean);
 
     if (isEmpty) {
@@ -228,7 +228,7 @@ export function LocatorCard({ ubicacion, items, onOpenMarbete, index }: LocatorC
           const metaParts = [
             locator.lote ? `Lote ${locator.lote}` : '',
             locator.talla ? `Talla ${locator.talla}` : '',
-            locator.caducidad ? `Cad. ${locator.caducidad}` : '',
+            locator.caducidad ? `Cad. ${formatCaducidadDisplay(locator.caducidad)}` : '',
           ].filter(Boolean);
 
           return (

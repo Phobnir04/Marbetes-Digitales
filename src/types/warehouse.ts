@@ -45,6 +45,12 @@ export interface UpdateUserInput {
   active?: boolean;
 }
 
+export interface AdminUpdateUserInput {
+  username?: string;
+  displayName?: string;
+  password?: string;
+}
+
 export const RACK_LETTERS = [
   'A',
   'B',
@@ -251,6 +257,7 @@ export interface LocatorRealtimeDelta {
   locator?: Locator;
   deletedId?: string;
   deletedUbicacion?: string;
+  partial?: boolean;
 }
 
 export interface SnackbarMessage {
@@ -352,4 +359,49 @@ export interface PickerProductSearchResult {
   descripcion: string;
 }
 
+export type ZeroStockActionType = 'restock_same_sku' | 'clear_empty' | 'replace_sku';
 
+export interface ZeroStockActionInput {
+  action: ZeroStockActionType;
+  cantidad?: number;
+  sku?: string;
+  descripcion?: string;
+  lote?: string;
+  caducidad?: string;
+  talla?: string;
+  motivo?: string;
+}
+
+export interface ZeroStockActionResult {
+  locator: Locator;
+  action: ZeroStockActionType;
+  movement?: LocatorMovement | null;
+}
+
+export type SkuChangeSource = 'agotado' | 'edicion';
+
+export interface SkuChangeHistoryEntry {
+  id: string;
+  locatorId: string;
+  ubicacion: string;
+  rack: RackLetter;
+  action: ZeroStockActionType;
+  source: SkuChangeSource;
+  previousSku: string;
+  newSku: string;
+  previousDescripcion: string;
+  newDescripcion: string;
+  previousLote: string;
+  newLote: string;
+  previousCaducidad: string;
+  newCaducidad: string;
+  previousTalla: string;
+  newTalla: string;
+  previousCantidad: number;
+  newCantidad: number;
+  motivo: string;
+  actorUid: string;
+  actorName: string;
+  actorRole: string;
+  createdAt: string;
+}

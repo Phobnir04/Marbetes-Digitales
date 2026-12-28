@@ -12,6 +12,7 @@ import {
   Pencil,
   Plus,
   QrCode,
+  RefreshCw,
   ScanLine,
   SlidersHorizontal,
   Trash2,
@@ -22,11 +23,20 @@ import type {
   Locator,
   LocatorMovement,
   UserProfile,
+  ZeroStockActionInput,
 } from '../types/warehouse';
-import { getExpirationStatus } from '../utils/expiration';
+import { formatCaducidadDisplay, getExpirationStatus } from '../utils/expiration';
 import { getRolePermissions, type RolePermissions } from '../utils/roles';
+import {
+  buildPackQuickSteps,
+  getSkuPackSize,
+  MAX_PACK_SIZE,
+  MIN_PACK_SIZE,
+  setSkuPackSize,
+} from '../utils/skuPackPattern';
 import { isLocatorEmpty } from '../utils/validation';
 import { Checkbox, EmptyState, Popover } from './ui/Primitives';
+import { ZeroStockActionModal } from './ZeroStockActionModal';
 
 interface MarbeteDigitalViewProps {
   locatorId: string;
@@ -110,14 +120,26 @@ export function MarbeteDigitalView({
 
   // Formulario de ajuste
   const [ajusteModo, setAjusteModo] = useState<AdjustmentMode>('sumar');
+  const [isReturnToStock, setIsReturnToStock] = useState(false);
   const [ajusteQty, setAjusteQty] = useState('1');
   const [ajusteRef, setAjusteRef] = useState('');
   const [showAjusteRef, setShowAjusteRef] = useState(false);
   const [ajusteNotes, setAjusteNotes] = useState('');
+  const [confirmedReturnPhysical, setConfirmedReturnPhysical] = useState(false);
+  const [confirmedReturnOverInitial, setConfirmedReturnOverInitial] = useState(false);
+
+  // Patrón de piezas por caja editable por SKU (no editable por pickers)
+  const canEditPackPattern = canEditLocators || canAdjustStock;
+  const [skuPackSize, setSkuPackSizeState] = useState<number | null>(null);
+  const [editingPackPattern, setEditingPackPattern] = useState(false);
+  const [packPatternInput, setPackPatternInput] = useState('');
+  const [packPatternError, setPackPatternError] = useState<string | null>(null);
 
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [shaking, setShaking] = useState(false);
+  const [zeroStockModalOpen, setZeroStockModalOpen] = useState(false);
+  const [zeroStockJustDepleted, setZeroStockJustDepleted] = useState(false);
 
   const onLocatorUpdatedRef = useRef(onLocatorUpdated);
   onLocatorUpdatedRef.current = onLocatorUpdated;
@@ -162,6 +184,7 @@ export function MarbeteDigitalView({
         setLocator(data.locator);
         setSiblingLocators(data.siblingLocators);
         setMovements(data.movements);
+        setLoadError(null);
         onLocatorUpdatedRef.current?.(data.locator);
         setLoading(false);
       },
@@ -185,6 +208,19 @@ export function MarbeteDigitalView({
   useEffect(() => {
     setConfirmedExpiredPick(false);
   }, [locator?.id, locator?.caducidad]);
+
+  useEffect(() => {
+    const sku = locator?.sku ?? '';
+    const saved = sku ? getSkuPackSize(sku) : null;
+    setSkuPackSizeState(saved);
+    setPackPatternInput(saved ? String(saved) : '');
+    setEditingPackPattern(false);
+    setPackPatternError(null);
+  }, [locator?.id, locator?.sku]);
+
+  useEffect(() => {
+    setConfirmedReturnOverInitial(false);
+  }, [ajusteQty, isReturnToStock, locator?.id]);
 
   const hasUnsavedDiscount =
     Boolean(currentUser) &&
@@ -238,7 +274,41 @@ export function MarbeteDigitalView({
     setAjusteRef('');
     setShowAjusteRef(false);
     setAjusteNotes('');
+    setIsReturnToStock(false);
+    setConfirmedReturnPhysical(false);
+    setConfirmedReturnOverInitial(false);
     setFormError(null);
+  };
+
+  const handleSavePackPattern = () => {
+    if (!locator || !canEditPackPattern) return;
+    setPackPatternError(null);
+    const trimmed = packPatternInput.trim();
+    if (!trimmed) {
+      setSkuPackSize(locator.sku, null);
+      setSkuPackSizeState(null);
+      setEditingPackPattern(false);
+      onNotifyRef.current('success', `Patrón de caja eliminado para ${locator.sku}.`);
+      return;
+    }
+    if (!/^\d+$/.test(trimmed)) {
+      setPackPatternError(`Ingresa un entero entre ${MIN_PACK_SIZE} y ${MAX_PACK_SIZE}.`);
+      return;
+    }
+    const num = Number(trimmed);
+    try {
+      const saved = setSkuPackSize(locator.sku, num);
+      setSkuPackSizeState(saved);
+      setEditingPackPattern(false);
+      onNotifyRef.current(
+        'success',
+        `Patrón guardado para ${locator.sku}: ${saved} pzs/caja.`
+      );
+    } catch (err) {
+      setPackPatternError(
+        err instanceof Error ? err.message : 'No se pudo guardar el patrón.'
+      );
+    }
   };
 
   const isEmptyLocator = locator ? isLocatorEmpty(locator) : false;
@@ -326,6 +396,10 @@ export function MarbeteDigitalView({
         'success',
         `Descuento guardado (-${parsedDiscountQty} pzs). Saldo: ${result.locator.saldoActual} pzs.`
       );
+      if (result.locator.saldoActual === 0) {
+        setZeroStockJustDepleted(true);
+        setZeroStockModalOpen(true);
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : 'No se pudo guardar el descuento.';
       setFormError(message);
@@ -361,20 +435,61 @@ export function MarbeteDigitalView({
       setShaking(true);
       return;
     }
-    if (ajusteNotes.trim().length < 3) {
+    if (isReturnToStock) {
+      const cleanRef = ajusteRef.trim().toUpperCase();
+      if (
+        cleanRef.length < 2 ||
+        cleanRef === '//' ||
+        cleanRef === '--' ||
+        cleanRef === 'NA' ||
+        cleanRef === 'N/A'
+      ) {
+        setFormError('Ingresa el pedido o folio de origen de la devolución.');
+        setShaking(true);
+        return;
+      }
+      if (ajusteNotes.trim().length < 8) {
+        setFormError('Describe el motivo de la devolución (mínimo 8 caracteres).');
+        setShaking(true);
+        return;
+      }
+      if (!confirmedReturnPhysical) {
+        setFormError('Confirma que recibiste y contaste físicamente las piezas.');
+        setShaking(true);
+        return;
+      }
+      if (
+        ajustePreview &&
+        ajustePreview.nextSaldo > locator.cantidadInicial &&
+        !confirmedReturnOverInitial
+      ) {
+        setFormError(
+          `El saldo superará la cantidad inicial (${locator.cantidadInicial} pzs). Confirma para continuar.`
+        );
+        setShaking(true);
+        return;
+      }
+    } else if (ajusteNotes.trim().length < 3) {
       setFormError('Escribe el motivo del ajuste.');
       setShaking(true);
       return;
     }
 
+    const finalNotes = isReturnToStock
+      ? `[Devolución a stock] ${ajusteNotes.trim()}`
+      : ajusteNotes.trim();
+    const finalRef = isReturnToStock
+      ? ajusteRef.trim().toUpperCase()
+      : ajusteRef.trim() || undefined;
+
     setSubmitting(true);
     try {
       const result = await warehouseRepository.registerMovement(locator.id, {
         tipo: 'ajuste',
-        ajusteModo,
+        ajusteModo: isReturnToStock ? 'sumar' : ajusteModo,
         cantidad: parsedAjusteQty,
-        pedido: ajusteRef.trim() || undefined,
-        observaciones: ajusteNotes.trim(),
+        pedido: finalRef,
+        observaciones: finalNotes,
       });
       setLocator(result.locator);
       setMovements((prev) => [result.movement, ...prev]);
@@ -383,12 +498,17 @@ export function MarbeteDigitalView({
       setAjusteRef('');
       setShowAjusteRef(false);
       setAjusteNotes('');
+      setIsReturnToStock(false);
+      setConfirmedReturnPhysical(false);
+      setConfirmedReturnOverInitial(false);
       if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
         navigator.vibrate?.(40);
       }
       onNotifyRef.current(
         'success',
-        `Ajuste aplicado. Nuevo saldo: ${result.locator.saldoActual} pzs.`
+        isReturnToStock
+          ? `Devolución registrada (+${parsedAjusteQty} pzs). Saldo: ${result.locator.saldoActual} pzs.`
+          : `Ajuste aplicado. Nuevo saldo: ${result.locator.saldoActual} pzs.`
       );
     } catch (err) {
       const message = err instanceof Error ? err.message : 'No se pudo aplicar el ajuste.';
@@ -397,6 +517,41 @@ export function MarbeteDigitalView({
       onNotifyRef.current('error', message);
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleZeroStockSubmit = async (input: ZeroStockActionInput) => {
+    if (!locator) return;
+    const result = await warehouseRepository.executeZeroStockAction(locator.id, input);
+    setLocator(result.locator);
+    setSiblingLocators((prev) =>
+      prev.map((item) => (item.id === result.locator.id ? result.locator : item))
+    );
+    if (result.movement) {
+      setMovements((prev) => [result.movement!, ...prev]);
+    }
+    onLocatorUpdatedRef.current?.(result.locator);
+    setZeroStockJustDepleted(false);
+
+    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      navigator.vibrate?.(45);
+    }
+
+    if (result.action === 'clear_empty') {
+      onNotifyRef.current(
+        'success',
+        `Ubicación ${result.locator.ubicacion} liberada y registrada en cambios de clave.`
+      );
+    } else if (result.action === 'replace_sku') {
+      onNotifyRef.current(
+        'success',
+        `Clave actualizada a ${result.locator.sku} (${result.locator.saldoActual} pzs).`
+      );
+    } else {
+      onNotifyRef.current(
+        'success',
+        `Resurtido guardado para ${result.locator.sku} (${result.locator.saldoActual} pzs).`
+      );
     }
   };
 
@@ -695,8 +850,8 @@ export function MarbeteDigitalView({
                       {locator.saldoActual === 0
                         ? 'Agotado (0 pzs). No permite descuentos.'
                         : expirationInfo?.status === 'expired'
-                          ? `Caducado (${locator.caducidad}). Requiere autorización para surtir.`
-                          : `${expirationInfo?.label} (${locator.caducidad}).`}
+                          ? `Caducado (${formatCaducidadDisplay(locator.caducidad)}). Requiere autorización para surtir.`
+                          : `${expirationInfo?.label} (${formatCaducidadDisplay(locator.caducidad)}).`}
                     </span>
                   </div>
                 )}
@@ -847,7 +1002,7 @@ export function MarbeteDigitalView({
                               : 'text-slate-900'
                         }`}
                       >
-                        {locator.caducidad}
+                        {formatCaducidadDisplay(locator.caducidad)}
                         {expirationInfo && expirationInfo.status !== 'ok'
                           ? ` · ${expirationInfo.label}`
                           : ''}
@@ -1028,16 +1183,27 @@ export function MarbeteDigitalView({
 
                   {operationTab === 'descuento' ? (
                     locator.saldoActual === 0 ? (
-                      <div className="p-5 rounded-2xl bg-rose-50 border border-rose-200 text-center space-y-2">
+                      <div className="p-5 rounded-2xl bg-rose-50 border border-rose-200 text-center space-y-3">
                         <PackageX className="w-7 h-7 text-rose-600 mx-auto" />
-                        <p className="text-sm font-bold text-rose-900">
-                          Sin saldo disponible (0 pzs)
-                        </p>
-                        <p className="text-xs text-rose-800 leading-relaxed">
-                          {canAdjustStock
-                            ? 'Usa la pestaña Ajuste para agregar piezas.'
-                            : 'Solicita un ajuste a Supervisión o Mesa de Control.'}
-                        </p>
+                        <div className="space-y-1">
+                          <p className="text-sm font-bold text-rose-900">
+                            Sin saldo disponible (0 pzs)
+                          </p>
+                          <p className="text-xs text-rose-800 leading-relaxed">
+                            Define si se resurtirá con el mismo SKU, si quedará vacío o si se colocará otra clave.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setZeroStockJustDepleted(false);
+                            setZeroStockModalOpen(true);
+                          }}
+                          className="w-full min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                        >
+                          <RefreshCw className="w-4 h-4" />
+                          <span>Resurtir / Vaciar / Cambiar SKU</span>
+                        </button>
                       </div>
                     ) : (
                       <form onSubmit={handleSubmitDiscount} className="space-y-4">
@@ -1052,6 +1218,9 @@ export function MarbeteDigitalView({
                             id="mov-pedido"
                             type="text"
                             required
+                            autoComplete="off"
+                            autoCorrect="off"
+                            spellCheck={false}
                             value={pedido}
                             onBlur={() => setPedido((v) => v.trim().toUpperCase())}
                             onChange={(e) => setPedido(e.target.value)}
@@ -1122,21 +1291,28 @@ export function MarbeteDigitalView({
                           </div>
 
                           <div className="grid grid-cols-4 gap-2">
-                            {[1, 5, 10].map((step) => (
-                              <button
-                                key={step}
-                                type="button"
-                                disabled={submitting || currentDiscountInt >= locator.saldoActual}
-                                onClick={() =>
-                                  setDiscountQty((q) =>
-                                    String(Math.min(locator.saldoActual, (parseInt(q, 10) || 0) + step))
-                                  )
-                                }
-                                className="min-h-[44px] rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-mono text-xs font-semibold disabled:opacity-40 cursor-pointer"
-                              >
-                                +{step}
-                              </button>
-                            ))}
+                            {(skuPackSize ? buildPackQuickSteps(skuPackSize, 3) : [1, 5, 10]).map(
+                              (step) => (
+                                <button
+                                  key={step}
+                                  type="button"
+                                  disabled={submitting || currentDiscountInt >= locator.saldoActual}
+                                  onClick={() =>
+                                    setDiscountQty((q) =>
+                                      String(
+                                        Math.min(
+                                          locator.saldoActual,
+                                          (parseInt(q, 10) || 0) + step
+                                        )
+                                      )
+                                    )
+                                  }
+                                  className="min-h-[44px] rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-mono text-xs font-semibold disabled:opacity-40 cursor-pointer"
+                                >
+                                  +{step}
+                                </button>
+                              )
+                            )}
                             <button
                               type="button"
                               disabled={submitting || currentDiscountInt === locator.saldoActual}
@@ -1146,6 +1322,91 @@ export function MarbeteDigitalView({
                               Todo
                             </button>
                           </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                            <span className="text-[11px] font-medium text-slate-500">
+                              {skuPackSize
+                                ? `Patrón de caja: ${skuPackSize} pzs (${locator.sku})`
+                                : `Múltiplos estándar · sin patrón de caja para ${locator.sku}`}
+                            </span>
+                            {canEditPackPattern && !editingPackPattern && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPackPatternInput(skuPackSize ? String(skuPackSize) : '6');
+                                  setPackPatternError(null);
+                                  setEditingPackPattern(true);
+                                }}
+                                className="text-[11px] font-semibold text-blue-700 hover:text-blue-900 underline cursor-pointer"
+                              >
+                                {skuPackSize ? 'Editar patrón' : 'Definir caja'}
+                              </button>
+                            )}
+                          </div>
+
+                          {canEditPackPattern && editingPackPattern && (
+                            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                              <label
+                                htmlFor="sku-pack-input"
+                                className="text-xs font-semibold text-slate-700 block"
+                              >
+                                Piezas por caja para {locator.sku} (2–500)
+                              </label>
+                              <div className="flex items-center gap-2">
+                                <input
+                                  id="sku-pack-input"
+                                  type="number"
+                                  inputMode="numeric"
+                                  min={MIN_PACK_SIZE}
+                                  max={MAX_PACK_SIZE}
+                                  step={1}
+                                  value={packPatternInput}
+                                  onChange={(e) => setPackPatternInput(e.target.value)}
+                                  placeholder="Ej. 6"
+                                  className="w-24 min-h-[40px] px-3 rounded-lg border border-slate-300 bg-white font-mono text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={handleSavePackPattern}
+                                  className="min-h-[40px] px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+                                >
+                                  Guardar
+                                </button>
+                                {skuPackSize !== null && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSkuPackSize(locator.sku, null);
+                                      setSkuPackSizeState(null);
+                                      setEditingPackPattern(false);
+                                      onNotifyRef.current(
+                                        'success',
+                                        `Patrón de caja eliminado para ${locator.sku}.`
+                                      );
+                                    }}
+                                    className="min-h-[40px] px-2.5 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 text-xs font-semibold cursor-pointer"
+                                  >
+                                    Quitar
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingPackPattern(false);
+                                    setPackPatternError(null);
+                                  }}
+                                  className="min-h-[40px] px-2 text-xs font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
+                                >
+                                  Cancelar
+                                </button>
+                              </div>
+                              {packPatternError && (
+                                <p className="text-xs font-medium text-rose-600">
+                                  {packPatternError}
+                                </p>
+                              )}
+                            </div>
+                          )}
                         </div>
 
                         <div
@@ -1193,7 +1454,7 @@ export function MarbeteDigitalView({
                               checked={confirmedExpiredPick}
                               onChange={setConfirmedExpiredPick}
                               tone="danger"
-                              label={`Autorizo surtir este producto caducado (${locator.caducidad}).`}
+                              label={`Autorizo surtir este producto caducado (${formatCaducidadDisplay(locator.caducidad)}).`}
                             />
                           </div>
                         )}
@@ -1259,7 +1520,7 @@ export function MarbeteDigitalView({
                         <span className="text-xs font-semibold text-slate-700 block">
                           Tipo de ajuste *
                         </span>
-                        <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100">
+                        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100">
                           {(
                             [
                               { id: 'sumar', label: 'Sumar (+)' },
@@ -1271,7 +1532,11 @@ export function MarbeteDigitalView({
                               key={mode.id}
                               type="button"
                               onClick={() => {
+                                setIsReturnToStock(false);
+                                setConfirmedReturnPhysical(false);
+                                setConfirmedReturnOverInitial(false);
                                 setAjusteModo(mode.id);
+                                setFormError(null);
                                 if (mode.id === 'fijar') {
                                   setAjusteQty(String(locator.saldoActual));
                                 } else {
@@ -1279,7 +1544,7 @@ export function MarbeteDigitalView({
                                 }
                               }}
                               className={`min-h-[44px] px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                                ajusteModo === mode.id
+                                !isReturnToStock && ajusteModo === mode.id
                                   ? 'bg-slate-900 text-white'
                                   : 'text-slate-700 hover:bg-white'
                               }`}
@@ -1287,7 +1552,31 @@ export function MarbeteDigitalView({
                               {mode.label}
                             </button>
                           ))}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsReturnToStock(true);
+                              setAjusteModo('sumar');
+                              setShowAjusteRef(true);
+                              setConfirmedReturnPhysical(false);
+                              setConfirmedReturnOverInitial(false);
+                              setAjusteQty(skuPackSize ? String(skuPackSize) : '1');
+                              setFormError(null);
+                            }}
+                            className={`min-h-[44px] px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                              isReturnToStock
+                                ? 'bg-emerald-700 text-white'
+                                : 'text-emerald-800 hover:bg-white'
+                            }`}
+                          >
+                            Devolución a stock
+                          </button>
                         </div>
+                        {isReturnToStock && (
+                          <p className="text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
+                            Control Poka-Yoke activo: requiere folio de origen, motivo detallado y confirmación física del conteo. Los pickers no pueden usar esta opción.
+                          </p>
+                        )}
                       </div>
 
                       <div className="space-y-1.5">
@@ -1295,7 +1584,11 @@ export function MarbeteDigitalView({
                           htmlFor="adj-cantidad"
                           className="text-xs font-semibold text-slate-700 block"
                         >
-                          {ajusteModo === 'fijar' ? 'Saldo exacto *' : 'Cantidad *'}
+                          {isReturnToStock
+                            ? 'Piezas devueltas *'
+                            : ajusteModo === 'fijar'
+                              ? 'Saldo exacto *'
+                              : 'Cantidad *'}
                         </label>
                         <div className="flex items-center gap-2">
                           <motion.button
@@ -1305,7 +1598,7 @@ export function MarbeteDigitalView({
                               setAjusteQty((q) =>
                                 String(
                                   Math.max(
-                                    ajusteModo === 'fijar' ? 0 : 1,
+                                    !isReturnToStock && ajusteModo === 'fijar' ? 0 : 1,
                                     (parseInt(q, 10) || 0) - 1
                                   )
                                 )
@@ -1321,7 +1614,7 @@ export function MarbeteDigitalView({
                             id="adj-cantidad"
                             type="number"
                             inputMode="numeric"
-                            min={ajusteModo === 'fijar' ? 0 : 1}
+                            min={!isReturnToStock && ajusteModo === 'fijar' ? 0 : 1}
                             value={ajusteQty}
                             onChange={(e) => setAjusteQty(e.target.value)}
                             className="w-full min-h-[48px] px-3 rounded-xl border border-slate-300 bg-white font-mono text-2xl font-bold text-center text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-600/20"
@@ -1339,6 +1632,22 @@ export function MarbeteDigitalView({
                             <Plus className="w-4 h-4" />
                           </motion.button>
                         </div>
+                        {skuPackSize && (isReturnToStock || ajusteModo !== 'fijar') && (
+                          <div className="grid grid-cols-3 gap-2 pt-1">
+                            {buildPackQuickSteps(skuPackSize, 3).map((step) => (
+                              <button
+                                key={step}
+                                type="button"
+                                onClick={() =>
+                                  setAjusteQty((q) => String((parseInt(q, 10) || 0) + step))
+                                }
+                                className="min-h-[40px] rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-mono text-xs font-semibold cursor-pointer"
+                              >
+                                +{step}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
 
                       <div className="px-4 py-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
@@ -1371,70 +1680,136 @@ export function MarbeteDigitalView({
                         )}
                       </div>
 
+                      {isReturnToStock && (
+                        <div className="space-y-1.5">
+                          <label
+                            htmlFor="adj-ref"
+                            className="text-xs font-semibold text-slate-700 block"
+                          >
+                            Pedido o folio de origen *
+                          </label>
+                          <input
+                            id="adj-ref"
+                            type="text"
+                            required
+                            autoComplete="off"
+                            autoCorrect="off"
+                            spellCheck={false}
+                            value={ajusteRef}
+                            onBlur={() => setAjusteRef((v) => v.trim().toUpperCase())}
+                            onChange={(e) => setAjusteRef(e.target.value)}
+                            placeholder="Ej. PED-39665 o DEV-102"
+                            className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-300 bg-white font-mono text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+                          />
+                        </div>
+                      )}
+
                       <div className="space-y-1.5">
                         <label
                           htmlFor="adj-obs"
                           className="text-xs font-semibold text-slate-700 block"
                         >
-                          Motivo *
+                          {isReturnToStock ? 'Motivo de la devolución *' : 'Motivo *'}
                         </label>
                         <input
                           id="adj-obs"
                           type="text"
                           value={ajusteNotes}
                           onChange={(e) => setAjusteNotes(e.target.value)}
-                          placeholder="Ej. Conteo físico o devolución"
+                          placeholder={
+                            isReturnToStock
+                              ? 'Ej. Pedido cancelado, cajas selladas'
+                              : 'Ej. Conteo físico o merma'
+                          }
                           className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-600/20"
                         />
                       </div>
 
-                      {showAjusteRef || ajusteRef.length > 0 ? (
-                        <div className="space-y-1.5">
-                          <div className="flex items-center justify-between">
-                            <label
-                              htmlFor="adj-ref"
-                              className="text-xs font-semibold text-slate-700"
-                            >
-                              Referencia
-                            </label>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setAjusteRef('');
-                                setShowAjusteRef(false);
-                              }}
-                              className="text-xs text-slate-500 hover:text-slate-800 underline cursor-pointer"
-                            >
-                              Quitar
-                            </button>
+                      {!isReturnToStock &&
+                        (showAjusteRef || ajusteRef.length > 0 ? (
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between">
+                              <label
+                                htmlFor="adj-ref"
+                                className="text-xs font-semibold text-slate-700"
+                              >
+                                Referencia
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAjusteRef('');
+                                  setShowAjusteRef(false);
+                                }}
+                                className="text-xs text-slate-500 hover:text-slate-800 underline cursor-pointer"
+                              >
+                                Quitar
+                              </button>
+                            </div>
+                            <input
+                              id="adj-ref"
+                              type="text"
+                              autoFocus
+                              autoComplete="off"
+                              autoCorrect="off"
+                              spellCheck={false}
+                              value={ajusteRef}
+                              onChange={(e) => setAjusteRef(e.target.value)}
+                              placeholder="Ej. INV-04"
+                              className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 bg-white font-mono text-sm focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                            />
                           </div>
-                          <input
-                            id="adj-ref"
-                            type="text"
-                            autoFocus
-                            value={ajusteRef}
-                            onChange={(e) => setAjusteRef(e.target.value)}
-                            placeholder="Ej. INV-04"
-                            className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 bg-white font-mono text-sm focus:outline-none focus:ring-2 focus:ring-blue-600/20"
-                          />
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setShowAjusteRef(true)}
+                            className="text-xs font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
+                          >
+                            + Agregar referencia (opcional)
+                          </button>
+                        ))}
+
+                      {isReturnToStock && (
+                        <div className="space-y-2">
+                          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-950">
+                            <Checkbox
+                              checked={confirmedReturnPhysical}
+                              onChange={setConfirmedReturnPhysical}
+                              label="Confirmo que recibí y conté físicamente las piezas en esta ubicación."
+                            />
+                          </div>
+                          {ajustePreview && ajustePreview.nextSaldo > locator.cantidadInicial && (
+                            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-950">
+                              <Checkbox
+                                checked={confirmedReturnOverInitial}
+                                onChange={setConfirmedReturnOverInitial}
+                                label={`Verifiqué que el saldo (${ajustePreview.nextSaldo}) supere la cantidad inicial (${locator.cantidadInicial}).`}
+                              />
+                            </div>
+                          )}
                         </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setShowAjusteRef(true)}
-                          className="text-xs font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
-                        >
-                          + Agregar referencia (opcional)
-                        </button>
                       )}
 
                       <motion.button
                         type="submit"
-                        disabled={submitting}
+                        disabled={
+                          submitting ||
+                          (isReturnToStock &&
+                            (!confirmedReturnPhysical ||
+                              (Boolean(ajustePreview) &&
+                                ajustePreview!.nextSaldo > locator.cantidadInicial &&
+                                !confirmedReturnOverInitial)))
+                        }
                         whileTap={{ scale: 0.98 }}
-                        className="w-full min-h-[52px] px-5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-sm sm:text-base font-bold cursor-pointer"
+                        className={`w-full min-h-[52px] px-5 rounded-xl disabled:opacity-50 text-white text-sm sm:text-base font-bold cursor-pointer ${
+                          isReturnToStock
+                            ? 'bg-emerald-700 hover:bg-emerald-800'
+                            : 'bg-slate-900 hover:bg-slate-800'
+                        }`}
                       >
-                        {ajusteButtonLabel}
+                        {isReturnToStock
+                          ? `Registrar devolución (+${Number.isInteger(parsedAjusteQty) && parsedAjusteQty > 0 ? parsedAjusteQty : 0} pzs)`
+                          : ajusteButtonLabel}
                       </motion.button>
                     </form>
                   )}
@@ -1453,12 +1828,28 @@ export function MarbeteDigitalView({
                 <h2 className="text-base font-bold text-slate-900">
                   Movimientos
                 </h2>
-                <span className="font-mono text-xs text-slate-400 tabular-nums">
-                  {movements.length}
-                </span>
+                {currentUser && (
+                  <span className="font-mono text-xs text-slate-400 tabular-nums">
+                    {movements.length}
+                  </span>
+                )}
               </div>
 
-              {movements.length === 0 ? (
+              {!currentUser ? (
+                <div className="py-5 px-3 text-center border-t border-slate-100 space-y-2">
+                  <p className="text-sm text-slate-600">
+                    Por seguridad, los pedidos, observaciones y nombres de operadores solo se muestran al iniciar sesión.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onRequestLogin}
+                    className="min-h-[40px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <LogIn className="w-3.5 h-3.5" />
+                    <span>Iniciar sesión</span>
+                  </button>
+                </div>
+              ) : movements.length === 0 ? (
                 <p className="text-sm text-slate-500 py-5 text-center border-t border-slate-100">
                   Sin movimientos todavía.
                 </p>
@@ -1520,6 +1911,20 @@ export function MarbeteDigitalView({
           </div>
         )}
       </main>
+
+      {currentUser && (
+        <ZeroStockActionModal
+          open={zeroStockModalOpen}
+          locator={locator}
+          siblingLocators={siblingLocators}
+          justDepleted={zeroStockJustDepleted}
+          onClose={() => {
+            setZeroStockModalOpen(false);
+            setZeroStockJustDepleted(false);
+          }}
+          onSubmit={handleZeroStockSubmit}
+        />
+      )}
     </div>
   );
 }

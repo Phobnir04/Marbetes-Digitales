@@ -35,9 +35,11 @@ export function detectApkEnvironment(): boolean {
   }
 
   const ua = window.navigator.userAgent || '';
-  const isAndroidWebView = /Android/i.test(ua) && /;\s*wv\)/i.test(ua);
+  const isAndroid = /Android/i.test(ua);
+  const isAndroidWebView = isAndroid && /;\s*wv\)/i.test(ua);
+  const isAndroidStandalone = isAndroid && isStandalone;
 
-  return isStandalone || hasAndroidTwaReferrer || persistedTwaSession || isAndroidWebView;
+  return isAndroidStandalone || hasAndroidTwaReferrer || persistedTwaSession || isAndroidWebView;
 }
 
 export function getRuntimeEnv(): RuntimeEnv {
