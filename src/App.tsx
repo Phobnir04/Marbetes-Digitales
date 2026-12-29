@@ -185,6 +185,7 @@ function WarehouseWorkspace() {
   );
   const [showLoginForMarbete, setShowLoginForMarbete] = useState(false);
   const [marbeteRefreshTick, setMarbeteRefreshTick] = useState(0);
+  const [relocatedSeedLocator, setRelocatedSeedLocator] = useState<Locator | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [rangeModalOpen, setRangeModalOpen] = useState(false);
   const [rangeDefaultRack, setRangeDefaultRack] = useState<RackLetter>('A');
@@ -1231,6 +1232,7 @@ function WarehouseWorkspace() {
   };
 
   const handleOpenMarbete = (locator: Locator) => {
+    setRelocatedSeedLocator(locator);
     setActiveMarbeteId(locator.id);
     setShowLoginForMarbete(false);
     window.history.pushState({}, '', buildLocatorAppHref(locator.id));
@@ -1243,6 +1245,18 @@ function WarehouseWorkspace() {
     );
   }, [locators, activeMarbeteId]);
 
+  const seedMarbeteLocator = useMemo(() => {
+    if (!activeMarbeteId) return null;
+    if (
+      relocatedSeedLocator &&
+      (relocatedSeedLocator.id === activeMarbeteId ||
+        relocatedSeedLocator.ubicacion === activeMarbeteId)
+    ) {
+      return relocatedSeedLocator;
+    }
+    return activeMarbeteLocator;
+  }, [activeMarbeteId, relocatedSeedLocator, activeMarbeteLocator]);
+
   const applyMarbeteNavigation = useCallback(
     (targetId: string) => {
       setMarbeteDirtyState({ hasUnsavedDiscount: false, hasUnsavedAdjustment: false });
@@ -1250,6 +1264,7 @@ function WarehouseWorkspace() {
       setCsvImportOpen(false);
       setSwitchModalState(null);
       if (!targetId) {
+        setRelocatedSeedLocator(null);
         setActiveMarbeteId(null);
         setShowLoginForMarbete(false);
         setActiveTab(permissions?.canViewRack ? 'rack' : 'escanear');
@@ -1258,6 +1273,9 @@ function WarehouseWorkspace() {
         }
         return;
       }
+      setRelocatedSeedLocator((prev) =>
+        prev && (prev.id === targetId || prev.ubicacion === targetId) ? prev : null
+      );
       setActiveMarbeteId(targetId);
       setShowLoginForMarbete(false);
       window.history.pushState({}, '', buildLocatorAppHref(targetId));
@@ -1362,6 +1380,7 @@ function WarehouseWorkspace() {
       return;
     }
 
+    setRelocatedSeedLocator(null);
     setActiveMarbeteId(null);
     setShowLoginForMarbete(false);
     setMarbeteDirtyState({ hasUnsavedDiscount: false, hasUnsavedAdjustment: false });
@@ -1440,10 +1459,25 @@ function WarehouseWorkspace() {
 
       const updatedItems = [result.movedLocator, ...result.swappedLocators];
       const updatedMap = new Map(updatedItems.map((item) => [item.id, item]));
+      const movedIsOccupied = !isLocatorEmpty(result.movedLocator);
       setLocators((prev) => {
         if (prev.length === 0) return prev;
         const next = prev
-          .filter((item) => result.movedLocator.id === input.sourceId || item.id !== input.sourceId)
+          .filter((item) => {
+            if (result.movedLocator.id !== input.sourceId && item.id === input.sourceId) {
+              return false;
+            }
+            if (
+              result.mode === 'move' &&
+              movedIsOccupied &&
+              item.id !== result.movedLocator.id &&
+              item.ubicacion === result.destUbicacion &&
+              isLocatorEmpty(item)
+            ) {
+              return false;
+            }
+            return true;
+          })
           .map((item) => updatedMap.get(item.id) ?? item);
         for (const item of updatedItems) {
           const rackLoaded =
@@ -1455,13 +1489,25 @@ function WarehouseWorkspace() {
         return next.sort(compareLocators);
       });
 
-      if (allRacksLoadedRef.current || loadedRacksRef.current.has(result.movedLocator.rack)) {
-        void ensureRackLoaded(result.movedLocator.rack, true, true);
+      const racksToRefresh = new Set<RackLetter>();
+      racksToRefresh.add(result.movedLocator.rack);
+      if (result.originUbicacion) {
+        racksToRefresh.add(extractRackLetter(result.originUbicacion));
+      }
+      for (const swapped of result.swappedLocators) {
+        racksToRefresh.add(swapped.rack);
+      }
+      for (const rackLetter of racksToRefresh) {
+        if (allRacksLoadedRef.current || loadedRacksRef.current.has(rackLetter)) {
+          void ensureRackLoaded(rackLetter, true, true);
+        }
       }
 
-      setActiveMarbeteId(result.movedLocator.id);
+      const nextTargetId = result.movedLocator.id || result.movedLocator.ubicacion;
+      setRelocatedSeedLocator(result.movedLocator);
+      setActiveMarbeteId(nextTargetId);
       setMarbeteDirtyState({ hasUnsavedDiscount: false, hasUnsavedAdjustment: false });
-      window.history.replaceState({}, '', buildLocatorAppHref(result.movedLocator.id));
+      window.history.replaceState({}, '', buildLocatorAppHref(nextTargetId));
       setMarbeteRefreshTick((t) => t + 1);
 
       if (result.mode === 'swap') {
@@ -1556,6 +1602,7 @@ function WarehouseWorkspace() {
           <MarbeteDigitalView
             key={`${activeMarbeteId}-${userProfile?.uid ?? 'guest'}-${marbeteRefreshTick}`}
             locatorId={activeMarbeteId}
+            initialLocator={seedMarbeteLocator}
             currentUser={userProfile}
             permissions={permissions}
             backLabel={permissions?.canViewRack ? 'Racks' : 'Escáner'}

@@ -42,6 +42,7 @@ import { ZeroStockActionModal } from './ZeroStockActionModal';
 
 interface MarbeteDigitalViewProps {
   locatorId: string;
+  initialLocator?: Locator | null;
   currentUser: UserProfile | null;
   permissions?: RolePermissions | null;
   backLabel?: string;
@@ -78,6 +79,7 @@ function formatMovementDate(iso: string): string {
 
 export function MarbeteDigitalView({
   locatorId,
+  initialLocator = null,
   currentUser,
   permissions: permissionsProp,
   backLabel = 'Racks',
@@ -97,11 +99,24 @@ export function MarbeteDigitalView({
   onDirtyStateChange,
   onNotify,
 }: MarbeteDigitalViewProps) {
-  const [locator, setLocator] = useState<Locator | null>(null);
-  const [siblingLocators, setSiblingLocators] = useState<Locator[]>([]);
+  const matchingInitial =
+    initialLocator &&
+    (initialLocator.id === locatorId || initialLocator.ubicacion === locatorId)
+      ? initialLocator
+      : null;
+
+  const [locator, setLocator] = useState<Locator | null>(() => matchingInitial);
+  const [siblingLocators, setSiblingLocators] = useState<Locator[]>(() =>
+    matchingInitial ? [matchingInitial] : []
+  );
   const [movements, setMovements] = useState<LocatorMovement[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !matchingInitial);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const fallbackUbicacionRef = useRef<string | undefined>(matchingInitial?.ubicacion);
+  if (matchingInitial?.ubicacion) {
+    fallbackUbicacionRef.current = matchingInitial.ubicacion;
+  }
+  const hasSeededLocatorRef = useRef<boolean>(Boolean(matchingInitial));
 
   const resolvedPermissions =
     permissionsProp ?? (currentUser ? getRolePermissions(currentUser.role) : null);
@@ -160,9 +175,12 @@ export function MarbeteDigitalView({
     setLoading(true);
     setLoadError(null);
     try {
+      const fallbackUbicacion = fallbackUbicacionRef.current;
       const data = currentUser
-        ? await warehouseRepository.fetchMarbete(locatorId)
-        : await warehouseRepository.fetchPublicMarbete(locatorId);
+        ? await warehouseRepository.fetchMarbete(locatorId, fallbackUbicacion)
+        : await warehouseRepository.fetchPublicMarbete(locatorId, fallbackUbicacion);
+      fallbackUbicacionRef.current = data.locator.ubicacion;
+      hasSeededLocatorRef.current = true;
       setLocator(data.locator);
       setSiblingLocators(data.siblingLocators);
       setMovements(data.movements);
@@ -177,12 +195,16 @@ export function MarbeteDigitalView({
   }, [locatorId, currentUser]);
 
   useEffect(() => {
-    setLoading(true);
+    if (!hasSeededLocatorRef.current) {
+      setLoading(true);
+    }
     setLoadError(null);
     const unsubscribe = warehouseRepository.subscribeMarbete(
       locatorId,
       !currentUser,
       (data) => {
+        fallbackUbicacionRef.current = data.locator.ubicacion;
+        hasSeededLocatorRef.current = true;
         setLocator(data.locator);
         setSiblingLocators(data.siblingLocators);
         setMovements(data.movements);
@@ -193,7 +215,8 @@ export function MarbeteDigitalView({
       (err) => {
         setLoadError(err.message || 'No se pudo cargar el marbete.');
         setLoading(false);
-      }
+      },
+      fallbackUbicacionRef.current
     );
 
     return () => {
@@ -772,7 +795,7 @@ export function MarbeteDigitalView({
               <div className="h-12 w-full rounded-xl skeleton-shimmer" />
             </div>
           </div>
-        ) : loadError || !locator ? (
+        ) : !locator ? (
           <div className="max-w-lg mx-auto">
             <EmptyState
               icon={<PackageX className="w-6 h-6" />}

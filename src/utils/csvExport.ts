@@ -1,4 +1,10 @@
-import type { AuditMovementEntry, Locator, SkuChangeHistoryEntry, UserRole } from '../types/warehouse';
+import type {
+  AuditMovementEntry,
+  Locator,
+  SkuChangeHistoryEntry,
+  UserRole,
+  WarehouseActivityEvent,
+} from '../types/warehouse';
 import { formatCaducidadDisplay } from './expiration';
 import { ROLE_LABELS } from './roles';
 
@@ -175,3 +181,32 @@ export function exportSkuChangeHistoryCsv(entries: SkuChangeHistoryEntry[]): voi
 
   downloadCsvFile(`almacen-cambios-clave-${todayStamp()}.csv`, headers, rows);
 }
+
+export function exportRelocateHistoryCsv(entries: WarehouseActivityEvent[]): void {
+  const headers = [
+    'Fecha y Hora',
+    'Tipo',
+    'Ubicación destino',
+    'Rack',
+    'SKU',
+    'Detalle',
+    'Responsable Fijo',
+    'Realizado Por',
+    'Registros afectados',
+  ];
+
+  const rows = entries.map((entry) => [
+    formatLocalCsvDateTime(entry.createdAt),
+    entry.eventType === 'relocate_alert' ? 'Sin autorización (Alerta)' : 'Reubicación / Intercambio',
+    entry.ubicacion,
+    entry.rack,
+    entry.sku,
+    entry.summary,
+    entry.responsableFijo,
+    entry.actorName,
+    entry.affectedCount,
+  ]);
+
+  downloadCsvFile(`almacen-reubicaciones-${todayStamp()}.csv`, headers, rows);
+}
+

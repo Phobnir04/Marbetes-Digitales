@@ -90,15 +90,16 @@ export interface IWarehouseRepository {
 
   deleteLocator(id: string): Promise<void>;
 
-  fetchPublicMarbete(locatorId: string): Promise<MarbeteData>;
+  fetchPublicMarbete(locatorId: string, fallbackUbicacion?: string): Promise<MarbeteData>;
 
-  fetchMarbete(locatorId: string): Promise<MarbeteData>;
+  fetchMarbete(locatorId: string, fallbackUbicacion?: string): Promise<MarbeteData>;
 
   subscribeMarbete(
     locatorId: string,
     publicMode: boolean,
     onData: (data: MarbeteData) => void,
-    onError?: (err: Error) => void
+    onError?: (err: Error) => void,
+    fallbackUbicacion?: string
   ): () => void;
 
   fetchGlobalMovements(locators: Locator[]): Promise<AuditMovementEntry[]>;
@@ -119,6 +120,8 @@ export interface IWarehouseRepository {
   checkRelocateDestination(destUbicacion: string): Promise<DestinationLocatorCheck>;
 
   relocateProduct(input: RelocateProductInput): Promise<RelocateProductResult>;
+
+  fetchRelocateHistory(limit?: number): Promise<WarehouseActivityEvent[]>;
 
   fetchPendingRelocateAlerts(): Promise<WarehouseActivityEvent[]>;
 

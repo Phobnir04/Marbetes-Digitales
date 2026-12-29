@@ -119,6 +119,24 @@ function isMissingSkuCatalogRpcError(err: unknown): boolean {
   );
 }
 
+export const RELOCATE_HISTORY_SQL_MISSING_ERROR =
+  'Falta ejecutar el archivo sql/relocate_history.sql en Supabase para ver el historial de reubicaciones.';
+
+function isMissingRelocateHistoryRpcError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes('warehouse_relocate_events_list') ||
+    msg.includes('Could not find the function') ||
+    msg.includes('PGRST202') ||
+    msg.includes('42P01')
+  );
+}
+
+function isLocatorNotFoundError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return msg.includes('no encontrado') || msg.includes('no existe');
+}
+
 function mapSupabaseUser(rawInput: unknown): UserProfile {
   const row = (Array.isArray(rawInput) ? rawInput[0] : rawInput) as RawSupabaseUser | null | undefined;
   if (!row || typeof row !== 'object') {
@@ -1344,7 +1362,8 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
 
   private async loadMarbeteFromSupabase(
     locatorRef: string,
-    publicMode: boolean
+    publicMode: boolean,
+    fallbackUbicacion?: string
   ): Promise<MarbeteData> {
     let token: string | null = null;
     if (!publicMode) {
@@ -1352,15 +1371,39 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
       token = session.token;
     }
 
-    const raw = await callSupabaseRpc<{
+    const primaryRef = locatorRef.trim();
+    const fallbackRef = (fallbackUbicacion ?? '').trim();
+
+    const fetchByRef = async (ref: string) =>
+      callSupabaseRpc<{
+        locator?: unknown;
+        movements?: unknown[];
+        sibling_locators?: unknown[];
+        siblingLocators?: unknown[];
+      }>('warehouse_marbete_get', {
+        p_token: token,
+        p_locator_ref: ref,
+      });
+
+    let raw: {
       locator?: unknown;
       movements?: unknown[];
       sibling_locators?: unknown[];
       siblingLocators?: unknown[];
-    }>('warehouse_marbete_get', {
-      p_token: token,
-      p_locator_ref: locatorRef.trim(),
-    });
+    };
+
+    try {
+      raw = await fetchByRef(primaryRef);
+      if ((!raw || !raw.locator) && fallbackRef && fallbackRef !== primaryRef) {
+        raw = await fetchByRef(fallbackRef);
+      }
+    } catch (err) {
+      if (fallbackRef && fallbackRef !== primaryRef && isLocatorNotFoundError(err)) {
+        raw = await fetchByRef(fallbackRef);
+      } else {
+        throw err;
+      }
+    }
 
     if (!raw || !raw.locator) {
       throw new Error('Localizador no encontrado.');
@@ -1389,42 +1432,59 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
     return { locator, movements, siblingLocators };
   }
 
-  async fetchPublicMarbete(locatorId: string): Promise<MarbeteData> {
-    return this.loadMarbeteFromSupabase(locatorId, true);
+  async fetchPublicMarbete(locatorId: string, fallbackUbicacion?: string): Promise<MarbeteData> {
+    return this.loadMarbeteFromSupabase(locatorId, true, fallbackUbicacion);
   }
 
-  async fetchMarbete(locatorId: string): Promise<MarbeteData> {
-    return this.loadMarbeteFromSupabase(locatorId, false);
+  async fetchMarbete(locatorId: string, fallbackUbicacion?: string): Promise<MarbeteData> {
+    return this.loadMarbeteFromSupabase(locatorId, false, fallbackUbicacion);
   }
 
   subscribeMarbete(
     locatorId: string,
     publicMode: boolean,
     onData: (data: MarbeteData) => void,
-    onError?: (err: Error) => void
+    onError?: (err: Error) => void,
+    fallbackUbicacion?: string
   ): () => void {
     let active = true;
     let resolvedDocId: string | null = null;
-    let resolvedUbicacion: string | null = null;
+    let resolvedUbicacion: string | null = fallbackUbicacion?.trim() || null;
     let siblingIds = new Set<string>();
     let lastRefreshAt = 0;
     let scheduledTimer: number | null = null;
+    let retriedInitialNotFound = false;
 
     const refresh = () => {
       if (!active) return;
       lastRefreshAt = Date.now();
-      void this.loadMarbeteFromSupabase(locatorId, publicMode)
+      void this.loadMarbeteFromSupabase(
+        locatorId,
+        publicMode,
+        resolvedUbicacion ?? fallbackUbicacion
+      )
         .then((data) => {
           if (!active) return;
           resolvedDocId = data.locator.id;
           resolvedUbicacion = data.locator.ubicacion;
           siblingIds = new Set(data.siblingLocators.map((s) => s.id));
+          retriedInitialNotFound = true;
           onData(data);
         })
         .catch((err) => {
-          if (active) {
-            onError?.(err instanceof Error ? err : new Error(String(err)));
+          if (!active) return;
+          if (!resolvedDocId && !retriedInitialNotFound && isLocatorNotFoundError(err)) {
+            retriedInitialNotFound = true;
+            if (scheduledTimer !== null) {
+              window.clearTimeout(scheduledTimer);
+            }
+            scheduledTimer = window.setTimeout(() => {
+              scheduledTimer = null;
+              refresh();
+            }, 600);
+            return;
           }
+          onError?.(err instanceof Error ? err : new Error(String(err)));
         });
     };
 
@@ -1768,6 +1828,32 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
       mode: String(raw.mode ?? mode) === 'swap' ? 'swap' : 'move',
       alertTriggered: Boolean(raw.alert_triggered ?? raw.alertTriggered),
     };
+  }
+
+  async fetchRelocateHistory(limit = 200): Promise<WarehouseActivityEvent[]> {
+    const { token } = await requireAuthorizedAuth(
+      (r) => getRolePermissions(r).canViewHistory,
+      'Solo los usuarios especiales pueden consultar el historial de reubicaciones.'
+    );
+    const safeLimit = Math.max(1, Math.min(500, Math.trunc(limit) || 200));
+
+    let raw: unknown[];
+    try {
+      raw = await callSupabaseRpc<unknown[]>('warehouse_relocate_events_list', {
+        p_token: token,
+        p_limit: safeLimit,
+      });
+    } catch (err) {
+      if (isMissingRelocateHistoryRpcError(err)) {
+        throw new Error(RELOCATE_HISTORY_SQL_MISSING_ERROR);
+      }
+      throw err;
+    }
+
+    const rows = Array.isArray(raw) ? raw : [];
+    return rows
+      .map((row) => mapSupabaseActivityEvent(row))
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   }
 
   async fetchPendingRelocateAlerts(): Promise<WarehouseActivityEvent[]> {
