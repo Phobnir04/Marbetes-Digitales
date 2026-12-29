@@ -588,7 +588,7 @@ export function MarbeteDigitalView({
       : 'Aplicar ajuste';
 
   return (
-    <div className="relative min-h-screen warehouse-mesh pb-12">
+    <div className="relative isolate min-h-screen warehouse-mesh pb-12">
       <AmbientWarehouseBackdrop emphasis="workspace" />
       <header className="sticky top-0 z-30 glass-surface border-b border-white/70">
         <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
@@ -745,7 +745,7 @@ export function MarbeteDigitalView({
         </div>
       </header>
 
-      <main className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6">
+      <main className="relative z-10 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6">
         {loading && !locator ? (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start" aria-busy="true" aria-label="Cargando marbete">
             <div className="lg:col-span-7 space-y-6">

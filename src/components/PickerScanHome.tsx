@@ -9,6 +9,7 @@ import {
   Search,
   X,
 } from 'lucide-react';
+import heroBannerImg from '../assets/images/warehouse_hero_banner_1798556535732.jpg';
 import type { PickerProductSearchResult, UserProfile } from '../types/warehouse';
 import { formatCaducidadDisplay, getExpirationStatus } from '../utils/expiration';
 import { getRackPositionLabel } from '../utils/qrLabelHelpers';
@@ -33,6 +34,7 @@ export function PickerScanHome({
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searchedQuery, setSearchedQuery] = useState('');
+  const [heroImageFailed, setHeroImageFailed] = useState(false);
 
   const searchSeqRef = useRef(0);
   const onSearchRef = useRef(onSearchProducts);
@@ -119,14 +121,26 @@ export function PickerScanHome({
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-        className="bg-slate-900 text-white rounded-3xl p-5 sm:p-7 relative overflow-hidden"
+        className="glass-hero-dark text-white rounded-3xl p-5 sm:p-7 relative overflow-hidden"
       >
+        {!heroImageFailed && (
+          <img
+            src={heroBannerImg}
+            alt=""
+            onError={() => setHeroImageFailed(true)}
+            className="absolute inset-0 w-full h-full object-cover object-right opacity-62 pointer-events-none"
+          />
+        )}
         <div
           aria-hidden="true"
-          className="absolute inset-0 pointer-events-none opacity-45"
+          className="absolute inset-0 pointer-events-none bg-gradient-to-r from-slate-950/92 via-slate-900/74 to-slate-900/48"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 pointer-events-none"
           style={{
             backgroundImage:
-              'radial-gradient(circle at 90% 10%, rgba(37,99,235,0.55), transparent 52%)',
+              'radial-gradient(circle at 88% 12%, rgba(56,189,248,0.28), transparent 52%), radial-gradient(circle at 10% 90%, rgba(37,99,235,0.24), transparent 52%)',
           }}
         />
 

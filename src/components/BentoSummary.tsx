@@ -9,13 +9,12 @@ import {
   PackageX,
   ScanLine,
 } from 'lucide-react';
+import heroBannerImg from '../assets/images/warehouse_hero_banner_1798556535732.jpg';
 import type { Locator, WarehouseSummaryData } from '../types/warehouse';
 import { formatCaducidadDisplay, getExpirationStatus } from '../utils/expiration';
 import { isLocatorEmpty } from '../utils/validation';
 import { InventoryHealthPieChart, StockByZoneBarChart } from './ui/Charts';
 import { Badge, EmptyState } from './ui/Primitives';
-
-const HERO_BANNER_SRC = '/src/assets/images/warehouse_hero_banner_1798556535732.jpg';
 
 export type RackStockFilterPreset = 'todos' | 'con_saldo' | 'por_vencer' | 'agotados' | 'vacios';
 
@@ -119,9 +118,8 @@ export function BentoSummary({
         >
           {!heroImageFailed && (
             <img
-              src={HERO_BANNER_SRC}
+              src={heroBannerImg}
               alt=""
-              referrerPolicy="no-referrer"
               onError={() => setHeroImageFailed(true)}
               className="absolute inset-0 w-full h-full object-cover object-right opacity-68 pointer-events-none"
             />

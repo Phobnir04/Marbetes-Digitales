@@ -1501,9 +1501,9 @@ function WarehouseWorkspace() {
 
   if (!authReady) {
     return (
-      <div className="relative min-h-screen warehouse-mesh p-4 sm:p-8" aria-busy="true" aria-label="Cargando aplicación">
+      <div className="relative isolate min-h-screen warehouse-mesh p-4 sm:p-8" aria-busy="true" aria-label="Cargando aplicación">
         <AmbientWarehouseBackdrop emphasis="workspace" />
-        <div className="max-w-6xl mx-auto space-y-6">
+        <div className="relative z-10 max-w-6xl mx-auto space-y-6">
           <div className="h-14 rounded-2xl glass-surface border border-white/70 px-6 flex items-center justify-between">
             <div className="h-5 w-44 rounded-md skeleton-shimmer" />
             <div className="h-8 w-24 rounded-xl skeleton-shimmer" />
@@ -1711,7 +1711,7 @@ function WarehouseWorkspace() {
   return (
     <>
       <div
-        className={`relative min-h-screen warehouse-mesh flex flex-col pb-24 md:pb-12 ${
+        className={`relative isolate min-h-screen warehouse-mesh flex flex-col pb-24 md:pb-12 ${
           hideWorkspaceForPrint ? 'print:hidden' : ''
         }`}
       >
@@ -1809,8 +1809,8 @@ function WarehouseWorkspace() {
           </div>
         </header>
 
-        {/* Encabezado Móvil */}
-        <header className="md:hidden px-4 pt-4 pb-2 flex items-center justify-between gap-3">
+        {/* Encabezado Móvil con vidrio en capas */}
+        <header className="md:hidden sticky top-0 z-30 glass-surface border-b border-white/70 px-4 py-3 flex items-center justify-between gap-3">
           <div className="min-w-0 flex-1">
             <span className="text-sm sm:text-base font-display font-bold tracking-tight text-slate-900 block leading-tight">
               Marbete Digital Picking
@@ -1834,7 +1834,7 @@ function WarehouseWorkspace() {
           )}
         </header>
 
-        <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 md:pt-8">
+        <main className="relative z-10 flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 md:pt-8">
           <AnimatePresence mode="wait">
             <motion.div
               key={visibleTab}

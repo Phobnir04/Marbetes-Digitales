@@ -11,10 +11,9 @@ import {
   ShieldCheck,
   User,
 } from 'lucide-react';
+import heroBannerImg from '../assets/images/warehouse_hero_banner_1798556535732.jpg';
 import type { LoginInput, PickerLoginOption } from '../types/warehouse';
 import { AmbientWarehouseBackdrop } from './ui/AmbientWarehouseBackdrop';
-
-const HERO_BANNER_SRC = '/src/assets/images/warehouse_hero_banner_1798556535732.jpg';
 
 interface AuthScreenProps {
   onLogin: (input: LoginInput) => Promise<void>;
@@ -151,10 +150,10 @@ export function AuthScreen({
   };
 
   return (
-    <div className="relative min-h-screen flex flex-col justify-center px-4 py-8 sm:px-6 lg:px-8">
+    <div className="relative isolate min-h-screen flex flex-col justify-center px-4 py-8 sm:px-6 lg:px-8">
       <AmbientWarehouseBackdrop emphasis="auth" />
 
-      <div className="w-full max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+      <div className="relative z-10 w-full max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         {/* Panel editorial visual en escritorio (imagen a pantalla completa con scrim y luz ambiental) */}
         <motion.aside
           initial={{ opacity: 0, y: 16 }}
@@ -164,9 +163,8 @@ export function AuthScreen({
         >
           {!heroImageFailed && (
             <img
-              src={HERO_BANNER_SRC}
+              src={heroBannerImg}
               alt="Pasillo de racks de picking iluminado con luz cenital"
-              referrerPolicy="no-referrer"
               onError={() => setHeroImageFailed(true)}
               className="absolute inset-0 w-full h-full object-cover object-right opacity-75"
             />
@@ -222,19 +220,26 @@ export function AuthScreen({
           className="lg:col-span-6 w-full max-w-[448px] lg:max-w-none mx-auto glass-panel-elevated rounded-3xl overflow-hidden flex flex-col justify-between"
         >
           {/* Encabezado compacto solo en móvil/tablet */}
-          <div className="lg:hidden relative bg-slate-900 text-white px-6 py-6 sm:px-8 overflow-hidden">
+          <div className="lg:hidden relative glass-hero-dark text-white px-6 py-7 sm:px-8 overflow-hidden">
             {!heroImageFailed && (
               <img
-                src={HERO_BANNER_SRC}
+                src={heroBannerImg}
                 alt=""
-                referrerPolicy="no-referrer"
                 onError={() => setHeroImageFailed(true)}
-                className="absolute inset-0 w-full h-full object-cover object-right opacity-60"
+                className="absolute inset-0 w-full h-full object-cover object-right opacity-72"
               />
             )}
             <div
               aria-hidden="true"
-              className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-900/72 to-slate-900/56"
+              className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-900/66 to-slate-900/46"
+            />
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 pointer-events-none"
+              style={{
+                backgroundImage:
+                  'radial-gradient(circle at 86% 18%, rgba(56,189,248,0.26), transparent 52%), radial-gradient(circle at 12% 92%, rgba(37,99,235,0.24), transparent 54%)',
+              }}
             />
             <div className="relative z-10 flex items-center justify-between gap-4">
               <div>

@@ -150,21 +150,37 @@
 }
 
 .ambient-light-orb-primary {
-  top: -120px;
-  left: -80px;
-  width: 560px;
-  height: 560px;
-  background: radial-gradient(circle, rgba(37, 99, 235, 0.2) 0%, rgba(56, 189, 248, 0.09) 46%, transparent 72%);
+  top: -80px;
+  left: -60px;
+  width: 340px;
+  height: 340px;
+  background: radial-gradient(circle, rgba(37, 99, 235, 0.28) 0%, rgba(56, 189, 248, 0.14) 46%, transparent 72%);
   animation: ambient-drift-primary 22s ease-in-out infinite;
 }
 
 .ambient-light-orb-secondary {
-  bottom: -140px;
-  right: -100px;
-  width: 640px;
-  height: 640px;
-  background: radial-gradient(circle, rgba(15, 23, 42, 0.12) 0%, rgba(14, 165, 233, 0.09) 48%, transparent 74%);
+  bottom: -90px;
+  right: -70px;
+  width: 380px;
+  height: 380px;
+  background: radial-gradient(circle, rgba(15, 23, 42, 0.15) 0%, rgba(14, 165, 233, 0.14) 48%, transparent 74%);
   animation: ambient-drift-secondary 26s ease-in-out infinite;
+}
+
+@media (min-width: 640px) {
+  .ambient-light-orb-primary {
+    top: -120px;
+    left: -80px;
+    width: 560px;
+    height: 560px;
+  }
+
+  .ambient-light-orb-secondary {
+    bottom: -140px;
+    right: -100px;
+    width: 640px;
+    height: 640px;
+  }
 }
 
 @layer components {
