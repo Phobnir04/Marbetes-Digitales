@@ -70,10 +70,10 @@ export function StockByZoneBarChart({
   const activeZone = hoveredIdx !== null ? zones[hoveredIdx] : null;
 
   return (
-    <div className="bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-6 flex flex-col justify-between gap-4">
-      <div className="flex items-start justify-between gap-3">
+    <div className="glass-panel rounded-3xl p-6 flex flex-col justify-between gap-4">
+      <div className="flex items-start justify-between gap-4">
         <div>
-          <h2 className="text-base font-bold text-slate-900">
+          <h2 className="type-h3 text-slate-900">
             Piezas por rack (A–L)
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -246,10 +246,10 @@ export function InventoryHealthPieChart({
   const focusedArc = arcs.find((a) => a.key === activeKey);
 
   return (
-    <div className="bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-6 flex flex-col justify-between gap-4">
+    <div className="glass-panel rounded-3xl p-6 flex flex-col justify-between gap-4">
       <div className="flex items-start justify-between gap-2">
         <div>
-          <h2 className="text-base font-bold text-slate-900">
+          <h2 className="type-h3 text-slate-900">
             Estado del inventario
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -314,10 +314,10 @@ export function InventoryHealthPieChart({
                 onMouseEnter={() => setActiveKey(arc.key)}
                 onMouseLeave={() => setActiveKey(null)}
                 onClick={() => onSelectFilter(arc.filter)}
-                className={`w-full min-h-[36px] px-3 py-1.5 rounded-xl border text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                className={`w-full min-h-[40px] px-3 py-2 rounded-xl border text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                   activeKey === arc.key
-                    ? 'bg-slate-50 border-slate-300'
-                    : 'bg-white border-slate-100 hover:bg-slate-50'
+                    ? 'bg-white/90 border-slate-300 shadow-xs'
+                    : 'bg-white/55 border-white/70 hover:bg-white/85'
                 }`}
               >
                 <span className="flex items-center gap-2 min-w-0">
@@ -431,10 +431,10 @@ export function MovementsTrendLineChart({ entries, loading }: MovementsTrendLine
   const activePoint = hoveredIdx !== null ? coords[hoveredIdx] : coords[coords.length - 1] ?? null;
 
   return (
-    <div className="bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-6 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="glass-panel rounded-3xl p-6 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-base font-bold text-slate-900">
+          <h2 className="type-h3 text-slate-900">
             Piezas surtidas por día
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -448,7 +448,7 @@ export function MovementsTrendLineChart({ entries, loading }: MovementsTrendLine
       {loading ? (
         <div className="h-40 rounded-2xl skeleton-shimmer" />
       ) : coords.length === 0 ? (
-        <div className="h-32 rounded-2xl bg-slate-50 border border-slate-100 flex items-center justify-center text-xs text-slate-500">
+        <div className="h-32 rounded-2xl bg-white/55 border border-white/70 flex items-center justify-center text-xs text-slate-500">
           Registra descuentos para visualizar la curva diaria de picking.
         </div>
       ) : (

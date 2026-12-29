@@ -29,6 +29,7 @@ import {
   formatCaducidadInputMask,
   normalizeCaducidadMonthYear,
 } from '../utils/expiration';
+import { lookupSkuDescription } from '../utils/skuDescriptionCatalog';
 import {
   BLUEPRINT_LIMITS,
   buildUbicacionRange,
@@ -109,6 +110,7 @@ export function RangeLocatorModal({
   const [serverError, setServerError] = useState<string | null>(null);
 
   const wasOpenRef = useRef(false);
+  const lastAutoDescRef = useRef('');
   const onRackSelectedRef = useRef(onRackSelected);
   onRackSelectedRef.current = onRackSelected;
 
@@ -1193,7 +1195,24 @@ export function RangeLocatorModal({
                         required
                         maxLength={BLUEPRINT_LIMITS.SKU_MAX}
                         value={sku}
-                        onChange={(e) => setSku(e.target.value.toUpperCase())}
+                        onChange={(e) => {
+                          const nextSku = e.target.value.toUpperCase();
+                          setSku(nextSku);
+                          const catalogDesc = lookupSkuDescription(nextSku);
+                          const canAutoReplace =
+                            !descripcion.trim() || descripcion === lastAutoDescRef.current;
+                          if (catalogDesc && canAutoReplace) {
+                            setDescripcion(catalogDesc);
+                            lastAutoDescRef.current = catalogDesc;
+                          } else if (
+                            !catalogDesc &&
+                            descripcion === lastAutoDescRef.current &&
+                            lastAutoDescRef.current !== ''
+                          ) {
+                            setDescripcion('');
+                            lastAutoDescRef.current = '';
+                          }
+                        }}
                         placeholder="Ej. C0477-00"
                         className="w-full min-h-[48px] px-4 rounded-xl border border-slate-300 bg-white font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
                       />

@@ -38,7 +38,7 @@ export function LocatorCard({ ubicacion, items, onOpenMarbete, index }: LocatorC
             ease: [0.16, 1, 0.3, 1],
           }}
           onClick={() => onOpenMarbete(locator)}
-          className="w-full text-left rounded-2xl border border-dashed border-slate-300/90 hover:border-blue-400 bg-white p-4 sm:p-5 flex items-center justify-between gap-4 transition-colors cursor-pointer group"
+          className="w-full text-left glass-panel rounded-2xl border-dashed border-slate-300/90 hover:border-blue-400 p-4 sm:p-6 flex items-center justify-between gap-4 transition-colors cursor-pointer group"
         >
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex items-center flex-wrap gap-x-2.5 gap-y-1">
@@ -68,7 +68,7 @@ export function LocatorCard({ ubicacion, items, onOpenMarbete, index }: LocatorC
           <div className="flex items-center gap-2.5 shrink-0">
             <span className="text-xs font-semibold text-slate-400">Vacío</span>
             <ChevronRight
-              className="w-4 h-4 text-slate-300 group-hover:text-blue-600 transition-colors"
+              className="w-4 h-4 text-slate-300 group-hover:text-blue-600 transition-transform duration-150 group-hover:translate-x-0.5"
               aria-hidden="true"
             />
           </div>
@@ -89,14 +89,15 @@ export function LocatorCard({ ubicacion, items, onOpenMarbete, index }: LocatorC
           ease: [0.16, 1, 0.3, 1],
         }}
         onClick={() => onOpenMarbete(locator)}
-        className={`w-full text-left rounded-2xl border bg-white p-4 sm:p-5 flex items-center justify-between gap-4 transition-colors cursor-pointer group ${
+        className={`w-full text-left glass-panel glass-interactive rounded-2xl p-4 sm:p-6 flex flex-col gap-3 cursor-pointer group ${
           exp.status === 'expired' || isDepleted
-            ? 'border-rose-200/90 hover:border-rose-300'
+            ? 'border-rose-300/90 hover:border-rose-400'
             : exp.status === 'soon'
-              ? 'border-amber-200/90 hover:border-amber-300'
-              : 'border-slate-200/90 hover:border-slate-300'
+              ? 'border-amber-300/90 hover:border-amber-400'
+              : 'hover:border-blue-300/80'
         }`}
       >
+        <div className="w-full flex items-center justify-between gap-4">
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex items-center flex-wrap gap-x-2.5 gap-y-1">
             <span className="font-mono text-lg sm:text-xl font-bold text-slate-900 tracking-tight tabular-nums group-hover:text-blue-700 transition-colors">
@@ -152,10 +153,29 @@ export function LocatorCard({ ubicacion, items, onOpenMarbete, index }: LocatorC
             </p>
           </div>
           <ChevronRight
-            className="w-4 h-4 text-slate-300 group-hover:text-blue-600 transition-colors"
+            className="w-4 h-4 text-slate-300 group-hover:text-blue-600 transition-transform duration-150 group-hover:translate-x-0.5"
             aria-hidden="true"
           />
         </div>
+        </div>
+        {locator.cantidadInicial > 0 && (
+          <div className="stock-meter-track" aria-hidden="true">
+            <motion.div
+              initial={{ scaleX: 0 }}
+              animate={{
+                scaleX: Math.max(0, Math.min(1, locator.saldoActual / locator.cantidadInicial)),
+              }}
+              transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+              className={`h-full w-full origin-left rounded-full ${
+                exp.status === 'expired' || isDepleted
+                  ? 'bg-rose-500'
+                  : exp.status === 'soon'
+                    ? 'bg-amber-500'
+                    : 'bg-blue-600'
+              }`}
+            />
+          </div>
+        )}
       </motion.button>
     );
   }
@@ -183,12 +203,12 @@ export function LocatorCard({ ubicacion, items, onOpenMarbete, index }: LocatorC
         delay: Math.min(index * 0.025, 0.2),
         ease: [0.16, 1, 0.3, 1],
       }}
-      className={`rounded-2xl border bg-white p-4 sm:p-5 space-y-3 ${
+      className={`glass-panel rounded-2xl p-4 sm:p-6 space-y-4 ${
         hasAlert
-          ? 'border-rose-200/90'
+          ? 'border-rose-300/90'
           : hasSoon
-            ? 'border-amber-200/90'
-            : 'border-slate-200/90'
+            ? 'border-amber-300/90'
+            : ''
       }`}
     >
       <div className="flex items-center justify-between gap-4">
@@ -221,6 +241,19 @@ export function LocatorCard({ ubicacion, items, onOpenMarbete, index }: LocatorC
         </div>
       </div>
 
+      {totalInicial > 0 && (
+        <div className="stock-meter-track" aria-hidden="true">
+          <motion.div
+            initial={{ scaleX: 0 }}
+            animate={{ scaleX: Math.max(0, Math.min(1, totalSaldo / totalInicial)) }}
+            transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+            className={`h-full w-full origin-left rounded-full ${
+              hasAlert ? 'bg-rose-500' : hasSoon ? 'bg-amber-500' : 'bg-blue-600'
+            }`}
+          />
+        </div>
+      )}
+
       <div className="divide-y divide-slate-100 border-t border-slate-100">
         {items.map((locator) => {
           const exp = getExpirationStatus(locator.caducidad);
@@ -236,7 +269,7 @@ export function LocatorCard({ ubicacion, items, onOpenMarbete, index }: LocatorC
               key={locator.id}
               type="button"
               onClick={() => onOpenMarbete(locator)}
-              className="w-full min-h-[48px] py-2.5 px-2 -mx-2 flex items-center justify-between gap-3 text-left hover:bg-slate-50 rounded-xl transition-colors cursor-pointer group"
+              className="w-full min-h-[48px] py-3 px-2 -mx-2 flex items-center justify-between gap-3 text-left hover:bg-white/70 rounded-xl transition-colors cursor-pointer group"
             >
               <div className="min-w-0 flex-1">
                 <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5">
@@ -275,7 +308,7 @@ export function LocatorCard({ ubicacion, items, onOpenMarbete, index }: LocatorC
                   <span className="text-xs text-slate-400 ml-1">pzs</span>
                 </div>
                 <ChevronRight
-                  className="w-4 h-4 text-slate-300 group-hover:text-blue-600 transition-colors"
+                  className="w-4 h-4 text-slate-300 group-hover:text-blue-600 transition-transform duration-150 group-hover:translate-x-0.5"
                   aria-hidden="true"
                 />
               </div>

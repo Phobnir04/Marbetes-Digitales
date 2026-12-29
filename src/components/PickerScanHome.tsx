@@ -166,7 +166,7 @@ export function PickerScanHome({
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.24, delay: 0.03, ease: [0.16, 1, 0.3, 1] }}
         aria-label="Buscador de productos y localizadores"
-        className="bg-white rounded-3xl border border-slate-200/90 p-4 sm:p-6 space-y-4"
+        className="glass-panel rounded-3xl p-4 sm:p-6 space-y-4"
       >
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="space-y-0.5">
@@ -177,7 +177,7 @@ export function PickerScanHome({
               Solo consulta · para descontar piezas ve al rack y escanea el QR físico.
             </p>
           </div>
-          <span className="text-[11px] font-semibold text-blue-800 bg-blue-50 border border-blue-200/80 px-2.5 py-1 rounded-lg shrink-0">
+          <span className="type-meta font-semibold text-blue-700 shrink-0">
             Solo lectura
           </span>
         </div>
@@ -194,7 +194,7 @@ export function PickerScanHome({
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="SKU o nombre del producto..."
                 aria-label="Buscar por SKU o nombre de producto"
-                className="w-full min-h-[48px] pl-10 pr-10 rounded-xl border border-slate-300 bg-white text-sm sm:text-base font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                className="w-full min-h-[48px] pl-10 pr-10 rounded-xl command-input text-sm sm:text-base font-medium text-slate-900 placeholder:text-slate-400"
               />
               {query.length > 0 && (
                 <button

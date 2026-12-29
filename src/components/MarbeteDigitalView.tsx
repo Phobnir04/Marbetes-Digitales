@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -35,6 +35,8 @@ import {
   setSkuPackSize,
 } from '../utils/skuPackPattern';
 import { isLocatorEmpty } from '../utils/validation';
+import { NUMBER_SWAP_TRANSITION, SPRING_TAB } from '../utils/motionTokens';
+import { AmbientWarehouseBackdrop } from './ui/AmbientWarehouseBackdrop';
 import { Checkbox, EmptyState, Popover } from './ui/Primitives';
 import { ZeroStockActionModal } from './ZeroStockActionModal';
 
@@ -50,7 +52,7 @@ interface MarbeteDigitalViewProps {
   isApkMode?: boolean;
   onEditLocator?: (locator: Locator) => void;
   onDuplicateLocator?: (locator: Locator) => void;
-  onAddSkuAtLocation?: (ubicacion: string) => void;
+  onAddSkuAtLocation?: (ubicacion: string, responsableFijo?: string) => void;
   onSelectSiblingLocator?: (locator: Locator) => void;
   onRelocateLocator?: (locator: Locator) => void;
   onDeleteLocator?: (locator: Locator) => void;
@@ -118,12 +120,12 @@ export function MarbeteDigitalView({
   const [showDiscountNote, setShowDiscountNote] = useState(false);
   const [confirmedExpiredPick, setConfirmedExpiredPick] = useState(false);
 
-  // Formulario de ajuste
+  // Formulario de ajuste (3 modos con Poka-Yoke: Devolución (+), Restar (-), Fijar exacto)
   const [ajusteModo, setAjusteModo] = useState<AdjustmentMode>('sumar');
-  const [isReturnToStock, setIsReturnToStock] = useState(false);
+  const [isReturnToStock, setIsReturnToStock] = useState(true);
   const [ajusteQty, setAjusteQty] = useState('1');
   const [ajusteRef, setAjusteRef] = useState('');
-  const [showAjusteRef, setShowAjusteRef] = useState(false);
+  const [showAjusteRef, setShowAjusteRef] = useState(true);
   const [ajusteNotes, setAjusteNotes] = useState('');
   const [confirmedReturnPhysical, setConfirmedReturnPhysical] = useState(false);
   const [confirmedReturnOverInitial, setConfirmedReturnOverInitial] = useState(false);
@@ -219,8 +221,9 @@ export function MarbeteDigitalView({
   }, [locator?.id, locator?.sku]);
 
   useEffect(() => {
+    setConfirmedReturnPhysical(false);
     setConfirmedReturnOverInitial(false);
-  }, [ajusteQty, isReturnToStock, locator?.id]);
+  }, [ajusteQty, ajusteModo, isReturnToStock, locator?.id]);
 
   const hasUnsavedDiscount =
     Boolean(currentUser) &&
@@ -272,9 +275,8 @@ export function MarbeteDigitalView({
   const handleClearAdjustmentDraft = () => {
     setAjusteQty(defaultAjusteQty);
     setAjusteRef('');
-    setShowAjusteRef(false);
+    setShowAjusteRef(isReturnToStock);
     setAjusteNotes('');
-    setIsReturnToStock(false);
     setConfirmedReturnPhysical(false);
     setConfirmedReturnOverInitial(false);
     setFormError(null);
@@ -435,6 +437,9 @@ export function MarbeteDigitalView({
       setShaking(true);
       return;
     }
+    const isOverInitial = Boolean(ajustePreview && ajustePreview.nextSaldo > locator.cantidadInicial);
+    const isDepletingToZero = Boolean(ajustePreview && ajustePreview.nextSaldo === 0);
+
     if (isReturnToStock) {
       const cleanRef = ajusteRef.trim().toUpperCase();
       if (
@@ -448,29 +453,36 @@ export function MarbeteDigitalView({
         setShaking(true);
         return;
       }
-      if (ajusteNotes.trim().length < 8) {
-        setFormError('Describe el motivo de la devolución (mínimo 8 caracteres).');
-        setShaking(true);
-        return;
-      }
-      if (!confirmedReturnPhysical) {
-        setFormError('Confirma que recibiste y contaste físicamente las piezas.');
-        setShaking(true);
-        return;
-      }
-      if (
-        ajustePreview &&
-        ajustePreview.nextSaldo > locator.cantidadInicial &&
-        !confirmedReturnOverInitial
-      ) {
-        setFormError(
-          `El saldo superará la cantidad inicial (${locator.cantidadInicial} pzs). Confirma para continuar.`
-        );
-        setShaking(true);
-        return;
-      }
-    } else if (ajusteNotes.trim().length < 3) {
-      setFormError('Escribe el motivo del ajuste.');
+    }
+
+    if (ajusteNotes.trim().length < 8) {
+      setFormError(
+        isReturnToStock
+          ? 'Describe el motivo de la devolución (mínimo 8 caracteres).'
+          : 'Describe el motivo del ajuste (mínimo 8 caracteres).'
+      );
+      setShaking(true);
+      return;
+    }
+
+    if (!confirmedReturnPhysical) {
+      setFormError(
+        isReturnToStock
+          ? 'Confirma que recibiste y contaste físicamente las piezas.'
+          : ajusteModo === 'restar'
+            ? 'Confirma que verificaste físicamente la merma o faltante.'
+            : 'Confirma que el conteo físico exacto coincide con el saldo indicado.'
+      );
+      setShaking(true);
+      return;
+    }
+
+    if ((isOverInitial || isDepletingToZero) && !confirmedReturnOverInitial) {
+      setFormError(
+        isOverInitial
+          ? `El saldo superará la cantidad inicial (${locator.cantidadInicial} pzs). Confirma para continuar.`
+          : 'El localizador quedará agotado (0 pzs). Confirma para continuar.'
+      );
       setShaking(true);
       return;
     }
@@ -494,11 +506,10 @@ export function MarbeteDigitalView({
       setLocator(result.locator);
       setMovements((prev) => [result.movement, ...prev]);
       onLocatorUpdatedRef.current?.(result.locator);
-      setAjusteQty('1');
+      setAjusteQty(ajusteModo === 'fijar' && !isReturnToStock ? String(result.locator.saldoActual) : '1');
       setAjusteRef('');
-      setShowAjusteRef(false);
+      setShowAjusteRef(isReturnToStock);
       setAjusteNotes('');
-      setIsReturnToStock(false);
       setConfirmedReturnPhysical(false);
       setConfirmedReturnOverInitial(false);
       if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
@@ -577,9 +588,10 @@ export function MarbeteDigitalView({
       : 'Aplicar ajuste';
 
   return (
-    <div className="min-h-screen warehouse-mesh pb-12">
-      <header className="sticky top-0 z-30 glass-surface border-b border-slate-200/80">
-        <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+    <div className="relative min-h-screen warehouse-mesh pb-12">
+      <AmbientWarehouseBackdrop emphasis="workspace" />
+      <header className="sticky top-0 z-30 glass-surface border-b border-white/70">
+        <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             {currentUser && onBackToWorkspace ? (
               <button
@@ -664,7 +676,7 @@ export function MarbeteDigitalView({
                         type="button"
                         onClick={() => {
                           close();
-                          onAddSkuAtLocation(locator.ubicacion);
+                          onAddSkuAtLocation(locator.ubicacion, locator.responsableFijo);
                         }}
                         className="w-full min-h-[44px] px-3 rounded-xl text-left text-xs sm:text-sm font-semibold text-blue-700 hover:bg-blue-50 flex items-center gap-2.5 cursor-pointer"
                       >
@@ -735,10 +747,10 @@ export function MarbeteDigitalView({
 
       <main className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6">
         {loading && !locator ? (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start" aria-busy="true" aria-label="Cargando marbete">
-            <div className="lg:col-span-7 space-y-5">
-              <div className="bg-white rounded-3xl border border-slate-200/90 overflow-hidden">
-                <div className="bg-slate-900 p-6 flex items-end justify-between gap-4">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start" aria-busy="true" aria-label="Cargando marbete">
+            <div className="lg:col-span-7 space-y-6">
+              <div className="glass-panel rounded-3xl overflow-hidden">
+                <div className="glass-hero-dark p-6 flex items-end justify-between gap-4">
                   <div className="space-y-2.5">
                     <div className="h-3.5 w-24 rounded-md skeleton-shimmer-dark" />
                     <div className="h-9 w-32 rounded-lg skeleton-shimmer-dark" />
@@ -749,12 +761,12 @@ export function MarbeteDigitalView({
                     <div className="h-11 w-24 rounded-lg skeleton-shimmer-dark" />
                   </div>
                 </div>
-                <div className="p-5 sm:p-6">
+                <div className="p-6">
                   <div className="h-4 w-48 rounded-md skeleton-shimmer" />
                 </div>
               </div>
             </div>
-            <div className="lg:col-span-5 bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-6 space-y-4">
+            <div className="lg:col-span-5 glass-panel rounded-3xl p-6 space-y-4">
               <div className="h-6 w-48 rounded-md skeleton-shimmer" />
               <div className="h-12 w-full rounded-xl skeleton-shimmer" />
               <div className="h-12 w-full rounded-xl skeleton-shimmer" />
@@ -771,28 +783,38 @@ export function MarbeteDigitalView({
             />
           </div>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             {/* 1. Identidad inmediata: Ubicación + SKU + Saldo disponible */}
             <motion.section
               initial={{ opacity: 0, y: 14 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-              className="lg:col-span-7 lg:col-start-1 lg:row-start-1 bg-white rounded-3xl border border-slate-200/90 overflow-hidden"
+              className="lg:col-span-7 lg:col-start-1 lg:row-start-1 glass-panel rounded-3xl overflow-hidden"
             >
               <div
-                className={`text-white p-5 sm:p-6 flex flex-wrap items-end justify-between gap-4 ${
-                  !isEmptyLocator && locator.saldoActual === 0 ? 'bg-rose-950' : 'bg-slate-900'
+                className={`relative overflow-hidden text-white p-6 flex flex-wrap items-end justify-between gap-4 ${
+                  !isEmptyLocator && locator.saldoActual === 0
+                    ? 'bg-rose-950'
+                    : 'glass-hero-dark'
                 }`}
               >
-                <div className="min-w-0">
-                  <p className="text-xs font-medium text-slate-400">
+                <div
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute -top-24 -right-24 w-64 h-64 rounded-full blur-3xl ${
+                    !isEmptyLocator && locator.saldoActual === 0
+                      ? 'bg-rose-500/20'
+                      : 'bg-blue-500/20'
+                  }`}
+                />
+                <div className="relative z-10 min-w-0">
+                  <p className="type-meta font-medium text-slate-300">
                     Rack {locator.rack}
                   </p>
-                  <h1 className="font-mono text-3xl sm:text-4xl font-bold tracking-tight mt-0.5">
+                  <h1 className="font-mono type-display tracking-tight mt-0.5">
                     {locator.ubicacion}
                   </h1>
                   <p
-                    className={`text-base sm:text-lg font-bold mt-1.5 tracking-tight ${
+                    className={`text-base sm:text-lg font-bold mt-2 tracking-tight ${
                       isEmptyLocator ? 'text-slate-300' : 'font-mono text-blue-300'
                     }`}
                   >
@@ -810,27 +832,64 @@ export function MarbeteDigitalView({
                 </div>
 
                 {isEmptyLocator ? (
-                  <div className="text-left sm:text-right shrink-0">
-                    <p className="text-xs text-slate-400">Estado</p>
-                    <p className="text-2xl sm:text-3xl font-bold text-slate-200 leading-none mt-1">
+                  <div className="relative z-10 text-left sm:text-right shrink-0">
+                    <p className="type-meta text-slate-300">Estado</p>
+                    <p className="text-2xl sm:text-3xl font-bold text-slate-100 leading-none mt-1">
                       Vacío
                     </p>
-                    <p className="text-xs text-slate-400 mt-1.5">
+                    <p className="type-meta text-slate-400 mt-1.5">
                       Sin mercancía asignada
                     </p>
                   </div>
                 ) : (
-                  <div className="text-left sm:text-right shrink-0">
-                    <p className="text-xs text-slate-300">
+                  <div className="relative z-10 text-left sm:text-right shrink-0">
+                    <p className="type-meta text-slate-300">
                       {locator.saldoActual === 0 ? 'Agotado' : 'Disponible'}
                     </p>
-                    <p className="font-mono text-4xl sm:text-5xl font-bold tabular-nums leading-none mt-1">
-                      {locator.saldoActual}
+                    <p className="type-kpi-hero mt-1 flex items-baseline justify-start sm:justify-end">
+                      <span className="relative inline-flex overflow-hidden">
+                        <AnimatePresence mode="popLayout" initial={false}>
+                          <motion.span
+                            key={locator.saldoActual}
+                            initial={NUMBER_SWAP_TRANSITION.initial}
+                            animate={NUMBER_SWAP_TRANSITION.animate}
+                            exit={NUMBER_SWAP_TRANSITION.exit}
+                            className="inline-block"
+                          >
+                            {locator.saldoActual}
+                          </motion.span>
+                        </AnimatePresence>
+                      </span>
                       <span className="text-sm font-normal text-slate-300 ml-1.5">pzs</span>
                     </p>
-                    <p className="font-mono text-xs text-slate-400 tabular-nums mt-1.5">
+                    <p className="font-mono type-meta text-slate-300/90 tabular-nums mt-1.5">
                       de {locator.cantidadInicial} iniciales
                     </p>
+                  </div>
+                )}
+
+                {!isEmptyLocator && locator.cantidadInicial > 0 && (
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-x-0 bottom-0 h-1 bg-white/10 overflow-hidden"
+                  >
+                    <motion.div
+                      initial={{ scaleX: 0 }}
+                      animate={{
+                        scaleX: Math.max(
+                          0,
+                          Math.min(1, locator.saldoActual / locator.cantidadInicial)
+                        ),
+                      }}
+                      transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+                      className={`h-full w-full origin-left ${
+                        locator.saldoActual === 0 || expirationInfo?.status === 'expired'
+                          ? 'bg-rose-400'
+                          : expirationInfo?.status === 'soon'
+                            ? 'bg-amber-400'
+                            : 'bg-gradient-to-r from-blue-400 to-sky-300'
+                      }`}
+                    />
                   </div>
                 )}
               </div>
@@ -865,7 +924,7 @@ export function MarbeteDigitalView({
                     {currentUser && canCreateLocators && onAddSkuAtLocation && (
                       <button
                         type="button"
-                        onClick={() => onAddSkuAtLocation(locator.ubicacion)}
+                        onClick={() => onAddSkuAtLocation(locator.ubicacion, locator.responsableFijo)}
                         className="text-xs font-semibold text-blue-700 hover:underline flex items-center gap-1 cursor-pointer shrink-0"
                       >
                         <Plus className="w-3.5 h-3.5" />
@@ -1041,9 +1100,9 @@ export function MarbeteDigitalView({
               className="lg:col-span-5 lg:col-start-8 lg:row-start-1 lg:row-span-2 lg:sticky lg:top-20 space-y-4"
             >
               {!currentUser ? (
-                <section className="bg-white rounded-3xl border border-slate-200/90 p-6 space-y-4">
+                <section className="glass-panel rounded-3xl p-6 space-y-4">
                   <div className="space-y-1.5">
-                    <h2 className="text-lg font-bold text-slate-900">
+                    <h2 className="type-h2 text-slate-900">
                       Modo consulta
                     </h2>
                     <p className="text-sm text-slate-600 leading-relaxed">
@@ -1064,9 +1123,9 @@ export function MarbeteDigitalView({
                   </motion.button>
                 </section>
               ) : isEmptyLocator ? (
-                <section className="bg-white rounded-3xl border border-slate-200/90 p-6 space-y-4">
+                <section className="glass-panel rounded-3xl p-6 space-y-4">
                   <div className="space-y-1.5">
-                    <h2 className="text-lg font-bold text-slate-900">
+                    <h2 className="type-h2 text-slate-900">
                       Localizador vacío
                     </h2>
                     <p className="text-sm text-slate-600 leading-relaxed">
@@ -1092,9 +1151,9 @@ export function MarbeteDigitalView({
                   )}
                 </section>
               ) : (
-                <section className="bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-6 space-y-5">
+                <section className="glass-panel-elevated rounded-3xl p-6 space-y-6">
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-lg font-bold text-slate-900">
+                    <h2 className="type-h2 text-slate-900">
                       {operationTab === 'ajuste' ? 'Ajustar saldo' : 'Descontar piezas'}
                     </h2>
 
@@ -1137,7 +1196,7 @@ export function MarbeteDigitalView({
                         {operationTab === 'descuento' && (
                           <motion.span
                             layoutId="marbeteOpTab"
-                            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                            transition={SPRING_TAB}
                             className="absolute inset-0 bg-white rounded-lg shadow-sm"
                           />
                         )}
@@ -1160,7 +1219,7 @@ export function MarbeteDigitalView({
                         {operationTab === 'ajuste' && (
                           <motion.span
                             layoutId="marbeteOpTab"
-                            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                            transition={SPRING_TAB}
                             className="absolute inset-0 bg-white rounded-lg shadow-sm"
                           />
                         )}
@@ -1520,38 +1579,7 @@ export function MarbeteDigitalView({
                         <span className="text-xs font-semibold text-slate-700 block">
                           Tipo de ajuste *
                         </span>
-                        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100">
-                          {(
-                            [
-                              { id: 'sumar', label: 'Sumar (+)' },
-                              { id: 'restar', label: 'Restar (-)' },
-                              { id: 'fijar', label: 'Fijar exacto' },
-                            ] as const
-                          ).map((mode) => (
-                            <button
-                              key={mode.id}
-                              type="button"
-                              onClick={() => {
-                                setIsReturnToStock(false);
-                                setConfirmedReturnPhysical(false);
-                                setConfirmedReturnOverInitial(false);
-                                setAjusteModo(mode.id);
-                                setFormError(null);
-                                if (mode.id === 'fijar') {
-                                  setAjusteQty(String(locator.saldoActual));
-                                } else {
-                                  setAjusteQty('1');
-                                }
-                              }}
-                              className={`min-h-[44px] px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                                !isReturnToStock && ajusteModo === mode.id
-                                  ? 'bg-slate-900 text-white'
-                                  : 'text-slate-700 hover:bg-white'
-                              }`}
-                            >
-                              {mode.label}
-                            </button>
-                          ))}
+                        <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100">
                           <button
                             type="button"
                             onClick={() => {
@@ -1569,14 +1597,60 @@ export function MarbeteDigitalView({
                                 : 'text-emerald-800 hover:bg-white'
                             }`}
                           >
-                            Devolución a stock
+                            Devolución (+)
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsReturnToStock(false);
+                              setShowAjusteRef(false);
+                              setConfirmedReturnPhysical(false);
+                              setConfirmedReturnOverInitial(false);
+                              setAjusteModo('restar');
+                              setAjusteQty('1');
+                              setFormError(null);
+                            }}
+                            className={`min-h-[44px] px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                              !isReturnToStock && ajusteModo === 'restar'
+                                ? 'bg-slate-900 text-white'
+                                : 'text-slate-700 hover:bg-white'
+                            }`}
+                          >
+                            Restar (-)
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsReturnToStock(false);
+                              setShowAjusteRef(false);
+                              setConfirmedReturnPhysical(false);
+                              setConfirmedReturnOverInitial(false);
+                              setAjusteModo('fijar');
+                              setAjusteQty(String(locator.saldoActual));
+                              setFormError(null);
+                            }}
+                            className={`min-h-[44px] px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                              !isReturnToStock && ajusteModo === 'fijar'
+                                ? 'bg-slate-900 text-white'
+                                : 'text-slate-700 hover:bg-white'
+                            }`}
+                          >
+                            Fijar exacto
                           </button>
                         </div>
-                        {isReturnToStock && (
-                          <p className="text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
-                            Control Poka-Yoke activo: requiere folio de origen, motivo detallado y confirmación física del conteo. Los pickers no pueden usar esta opción.
-                          </p>
-                        )}
+                        <p
+                          className={`text-[11px] font-medium rounded-xl px-3 py-2 border ${
+                            isReturnToStock
+                              ? 'text-emerald-900 bg-emerald-50 border-emerald-200'
+                              : 'text-slate-700 bg-slate-50 border-slate-200'
+                          }`}
+                        >
+                          {isReturnToStock
+                            ? 'Poka-Yoke activo: todo ingreso al saldo pasa por devolución con folio de origen, motivo detallado (mín. 8 caracteres) y conteo físico.'
+                            : 'Poka-Yoke activo: exige motivo detallado (mín. 8 caracteres) y confirmación de verificación física. Los pickers no pueden usar ajustes.'}
+                        </p>
                       </div>
 
                       <div className="space-y-1.5">
@@ -1769,36 +1843,56 @@ export function MarbeteDigitalView({
                           </button>
                         ))}
 
-                      {isReturnToStock && (
-                        <div className="space-y-2">
-                          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-950">
+                      <div className="space-y-2">
+                        <div
+                          className={`p-3 rounded-xl border ${
+                            isReturnToStock
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                              : 'bg-slate-50 border-slate-200 text-slate-900'
+                          }`}
+                        >
+                          <Checkbox
+                            checked={confirmedReturnPhysical}
+                            onChange={setConfirmedReturnPhysical}
+                            label={
+                              isReturnToStock
+                                ? 'Confirmo que recibí y conté físicamente las piezas en esta ubicación.'
+                                : ajusteModo === 'restar'
+                                  ? 'Confirmo haber verificado físicamente la merma, daño o faltante.'
+                                  : `Confirmo que el conteo físico exacto es ${Number.isInteger(parsedAjusteQty) && parsedAjusteQty >= 0 ? parsedAjusteQty : 0} pzs.`
+                            }
+                          />
+                        </div>
+                        {ajustePreview && ajustePreview.nextSaldo > locator.cantidadInicial && (
+                          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-950">
                             <Checkbox
-                              checked={confirmedReturnPhysical}
-                              onChange={setConfirmedReturnPhysical}
-                              label="Confirmo que recibí y conté físicamente las piezas en esta ubicación."
+                              checked={confirmedReturnOverInitial}
+                              onChange={setConfirmedReturnOverInitial}
+                              label={`Verifiqué que el saldo (${ajustePreview.nextSaldo}) supere la cantidad inicial (${locator.cantidadInicial}).`}
                             />
                           </div>
-                          {ajustePreview && ajustePreview.nextSaldo > locator.cantidadInicial && (
-                            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-950">
-                              <Checkbox
-                                checked={confirmedReturnOverInitial}
-                                onChange={setConfirmedReturnOverInitial}
-                                label={`Verifiqué que el saldo (${ajustePreview.nextSaldo}) supere la cantidad inicial (${locator.cantidadInicial}).`}
-                              />
-                            </div>
-                          )}
-                        </div>
-                      )}
+                        )}
+                        {ajustePreview && ajustePreview.nextSaldo === 0 && (
+                          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-950">
+                            <Checkbox
+                              checked={confirmedReturnOverInitial}
+                              onChange={setConfirmedReturnOverInitial}
+                              tone="danger"
+                              label="Confirmo que este ajuste dejará el localizador agotado (0 pzs)."
+                            />
+                          </div>
+                        )}
+                      </div>
 
                       <motion.button
                         type="submit"
                         disabled={
                           submitting ||
-                          (isReturnToStock &&
-                            (!confirmedReturnPhysical ||
-                              (Boolean(ajustePreview) &&
-                                ajustePreview!.nextSaldo > locator.cantidadInicial &&
-                                !confirmedReturnOverInitial)))
+                          !confirmedReturnPhysical ||
+                          (Boolean(ajustePreview) &&
+                            (ajustePreview!.nextSaldo > locator.cantidadInicial ||
+                              ajustePreview!.nextSaldo === 0) &&
+                            !confirmedReturnOverInitial)
                         }
                         whileTap={{ scale: 0.98 }}
                         className={`w-full min-h-[52px] px-5 rounded-xl disabled:opacity-50 text-white text-sm sm:text-base font-bold cursor-pointer ${
@@ -1822,10 +1916,10 @@ export function MarbeteDigitalView({
               initial={{ opacity: 0, y: 16 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.26, delay: 0.04, ease: [0.16, 1, 0.3, 1] }}
-              className="lg:col-span-7 lg:col-start-1 lg:row-start-2 bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-6 space-y-4"
+              className="lg:col-span-7 lg:col-start-1 lg:row-start-2 glass-panel rounded-3xl p-6 space-y-4"
             >
               <div className="flex items-baseline justify-between gap-2">
-                <h2 className="text-base font-bold text-slate-900">
+                <h2 className="type-h3 text-slate-900">
                   Movimientos
                 </h2>
                 {currentUser && (

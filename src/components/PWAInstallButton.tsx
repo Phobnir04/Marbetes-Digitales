@@ -42,7 +42,7 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
   }
 
   return (
-    <div className="bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="glass-panel rounded-3xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
       <div className="flex items-start gap-3.5 min-w-0">
         <div className="w-11 h-11 rounded-2xl bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
           <Smartphone className="w-5 h-5" />

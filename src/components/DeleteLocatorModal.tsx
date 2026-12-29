@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { AlertCircle, Loader2, Trash2 } from 'lucide-react';
 import type { Locator } from '../types/warehouse';
 import { isLocatorEmpty } from '../utils/validation';
+import { MODAL_PANEL_TRANSITION } from '../utils/motionTokens';
 
 interface DeleteLocatorModalProps {
   locator: Locator | null;
@@ -48,14 +49,13 @@ export function DeleteLocatorModal({
           />
 
           <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 12 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 12 }}
-            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            initial={MODAL_PANEL_TRANSITION.initial}
+            animate={MODAL_PANEL_TRANSITION.animate}
+            exit={MODAL_PANEL_TRANSITION.exit}
             role="alertdialog"
             aria-modal="true"
             aria-labelledby="delete-locator-title"
-            className="relative z-10 w-full max-w-md bg-white rounded-3xl border border-slate-200 shadow-2xl p-6 space-y-4"
+            className="relative z-10 w-full max-w-md glass-panel-elevated rounded-3xl p-6 space-y-4"
           >
             <div className="flex items-start gap-3">
               <div className="w-11 h-11 rounded-2xl bg-rose-100 text-rose-700 flex items-center justify-center shrink-0">

@@ -12,6 +12,9 @@ import {
   User,
 } from 'lucide-react';
 import type { LoginInput, PickerLoginOption } from '../types/warehouse';
+import { AmbientWarehouseBackdrop } from './ui/AmbientWarehouseBackdrop';
+
+const HERO_BANNER_SRC = '/src/assets/images/warehouse_hero_banner_1798556535732.jpg';
 
 interface AuthScreenProps {
   onLogin: (input: LoginInput) => Promise<void>;
@@ -40,6 +43,7 @@ export function AuthScreen({
   const [pickers, setPickers] = useState<PickerLoginOption[]>([]);
   const [pickersLoading, setPickersLoading] = useState(false);
   const [pickersError, setPickersError] = useState<string | null>(null);
+  const [heroImageFailed, setHeroImageFailed] = useState(false);
 
   const usePickerDropdown = isApkMode && !manualMode && Boolean(onFetchPickers);
   const visibleError = localError || error;
@@ -147,45 +151,110 @@ export function AuthScreen({
   };
 
   return (
-    <div className="min-h-screen warehouse-mesh flex flex-col justify-center px-4 py-8 sm:px-6">
-      <motion.section
-        initial={{ opacity: 0, y: 14 }}
-        animate={{
-          opacity: 1,
-          y: 0,
-          x: shaking ? [0, -7, 7, -5, 5, 0] : 0,
-        }}
-        transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
-        className="w-full max-w-[440px] mx-auto bg-white rounded-3xl border border-slate-200/90 shadow-sm overflow-hidden"
-      >
-        <div className="bg-slate-900 text-white px-6 py-6 sm:px-8 relative overflow-hidden">
+    <div className="relative min-h-screen flex flex-col justify-center px-4 py-8 sm:px-6 lg:px-8">
+      <AmbientWarehouseBackdrop emphasis="auth" />
+
+      <div className="w-full max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        {/* Panel editorial visual en escritorio (imagen a pantalla completa con scrim y luz ambiental) */}
+        <motion.aside
+          initial={{ opacity: 0, y: 16 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
+          className="hidden lg:flex lg:col-span-6 relative rounded-3xl overflow-hidden glass-hero-dark text-white flex-col justify-between p-8"
+        >
+          {!heroImageFailed && (
+            <img
+              src={HERO_BANNER_SRC}
+              alt="Pasillo de racks de picking iluminado con luz cenital"
+              referrerPolicy="no-referrer"
+              onError={() => setHeroImageFailed(true)}
+              className="absolute inset-0 w-full h-full object-cover object-right opacity-75"
+            />
+          )}
           <div
             aria-hidden="true"
-            className="absolute inset-0 pointer-events-none opacity-45"
+            className="absolute inset-0 bg-gradient-to-t from-slate-950/92 via-slate-900/62 to-slate-950/48"
+          />
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 pointer-events-none"
             style={{
               backgroundImage:
-                'radial-gradient(circle at 90% 15%, rgba(37,99,235,0.45), transparent 55%)',
+                'radial-gradient(circle at 82% 16%, rgba(56,189,248,0.22), transparent 48%), radial-gradient(circle at 15% 88%, rgba(37,99,235,0.24), transparent 52%)',
             }}
           />
-          <div className="relative z-10 flex items-center justify-between gap-3">
-            <div>
-              <p className="text-xs font-mono tracking-wide text-blue-300">
-                Racks A–L
-              </p>
-              <h1 className="text-2xl font-bold tracking-tight text-balance mt-0.5">
-                Marbete Digital Picking
-              </h1>
-            </div>
+
+          <div className="relative z-10 flex items-center justify-between gap-4">
+            <span className="font-mono text-xs tracking-wide text-blue-200/90">
+              Racks A–L · Fila 1
+            </span>
             <span
               aria-hidden="true"
-              className="w-9 h-9 rounded-xl bg-white/10 text-blue-200 flex items-center justify-center shrink-0"
+              className="w-10 h-10 rounded-2xl glass-dark-chip text-blue-100 flex items-center justify-center shrink-0"
             >
-              <ShieldCheck className="w-4 h-4" />
+              <ShieldCheck className="w-5 h-5" />
             </span>
           </div>
-        </div>
 
-        <form onSubmit={handleSubmit} className="p-6 sm:p-8 space-y-5">
+          <div className="relative z-10 space-y-4">
+            <h1 className="type-display text-white">
+              Marbete Digital Picking
+            </h1>
+            <p className="text-sm sm:text-base text-slate-200/90 leading-relaxed max-w-md">
+              Control en tiempo real de ubicaciones, caducidades y surtido por QR para todo el almacén.
+            </p>
+            <div className="pt-4 border-t border-white/15 flex items-center justify-between gap-4 text-xs text-slate-300/90 font-mono tabular-nums">
+              <span>648 ubicaciones · Racks A–L</span>
+              <span>Versión v1.7</span>
+            </div>
+          </div>
+        </motion.aside>
+
+        {/* Tarjeta de acceso en vidrio en capas */}
+        <motion.section
+          initial={{ opacity: 0, y: 16 }}
+          animate={{
+            opacity: 1,
+            y: 0,
+            x: shaking ? [0, -7, 7, -5, 5, 0] : 0,
+          }}
+          transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+          className="lg:col-span-6 w-full max-w-[448px] lg:max-w-none mx-auto glass-panel-elevated rounded-3xl overflow-hidden flex flex-col justify-between"
+        >
+          {/* Encabezado compacto solo en móvil/tablet */}
+          <div className="lg:hidden relative bg-slate-900 text-white px-6 py-6 sm:px-8 overflow-hidden">
+            {!heroImageFailed && (
+              <img
+                src={HERO_BANNER_SRC}
+                alt=""
+                referrerPolicy="no-referrer"
+                onError={() => setHeroImageFailed(true)}
+                className="absolute inset-0 w-full h-full object-cover object-right opacity-60"
+              />
+            )}
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-900/72 to-slate-900/56"
+            />
+            <div className="relative z-10 flex items-center justify-between gap-4">
+              <div>
+                <p className="font-mono text-xs tracking-wide text-blue-200">
+                  Racks A–L
+                </p>
+                <h1 className="type-h1 text-white mt-1">
+                  Marbete Digital Picking
+                </h1>
+              </div>
+              <span
+                aria-hidden="true"
+                className="w-10 h-10 rounded-xl glass-dark-chip text-blue-100 flex items-center justify-center shrink-0"
+              >
+                <ShieldCheck className="w-5 h-5" />
+              </span>
+            </div>
+          </div>
+
+          <form onSubmit={handleSubmit} className="p-6 sm:p-8 lg:p-10 space-y-6 flex-1 flex flex-col justify-center">
           <div className="space-y-1">
             <h2 className="text-xl font-bold text-slate-900 tracking-tight">
               Iniciar sesión
@@ -398,7 +467,7 @@ export function AuthScreen({
             <div className="flex items-center justify-between gap-3 text-xs text-slate-400">
               <span>Marbete Digital Picking</span>
               <span className="font-mono font-medium text-slate-500 tabular-nums">
-                Versión v1.6
+                Versión v1.7
               </span>
             </div>
 
@@ -416,7 +485,8 @@ export function AuthScreen({
             )}
           </div>
         </form>
-      </motion.section>
+        </motion.section>
+      </div>
     </div>
   );
 }

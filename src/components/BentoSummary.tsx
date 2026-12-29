@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   AlertTriangle,
@@ -10,10 +10,12 @@ import {
   ScanLine,
 } from 'lucide-react';
 import type { Locator, WarehouseSummaryData } from '../types/warehouse';
-import { getExpirationStatus } from '../utils/expiration';
+import { formatCaducidadDisplay, getExpirationStatus } from '../utils/expiration';
 import { isLocatorEmpty } from '../utils/validation';
 import { InventoryHealthPieChart, StockByZoneBarChart } from './ui/Charts';
 import { Badge, EmptyState } from './ui/Primitives';
+
+const HERO_BANNER_SRC = '/src/assets/images/warehouse_hero_banner_1798556535732.jpg';
 
 export type RackStockFilterPreset = 'todos' | 'con_saldo' | 'por_vencer' | 'agotados' | 'vacios';
 
@@ -40,6 +42,7 @@ export function BentoSummary({
   onOpenMarbete,
   onOpenScanner,
 }: BentoSummaryProps) {
+  const [heroImageFailed, setHeroImageFailed] = useState(false);
   const stats = useMemo(() => {
     if (summaryData) {
       return {
@@ -92,48 +95,65 @@ export function BentoSummary({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight text-balance">
+      <div className="space-y-2">
+        <p className="type-meta font-mono text-blue-700/90 font-semibold">
+          {responsibleOnly ? 'Vista de responsable' : 'Operación de almacén'}
+        </p>
+        <h1 className="type-h1 text-slate-900">
           {responsibleOnly ? 'Mi resumen · Racks A–L' : 'Resumen · Racks A–L'}
         </h1>
         {responsibleOnly && responsibleUserName && (
-          <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Localizadores a cargo de <span className="font-semibold text-slate-800">{responsibleUserName}</span>
+          <p className="text-sm text-slate-600">
+            Localizadores a cargo de{' '}
+            <span className="font-semibold text-slate-900">{responsibleUserName}</span>
           </p>
         )}
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-4 sm:gap-5">
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-4 sm:gap-6">
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-          className="md:col-span-7 bg-slate-900 text-white rounded-3xl p-6 sm:p-7 flex flex-col justify-between relative overflow-hidden"
+          className="md:col-span-7 glass-hero-dark text-white rounded-3xl p-6 sm:p-8 flex flex-col justify-between relative overflow-hidden"
         >
+          {!heroImageFailed && (
+            <img
+              src={HERO_BANNER_SRC}
+              alt=""
+              referrerPolicy="no-referrer"
+              onError={() => setHeroImageFailed(true)}
+              className="absolute inset-0 w-full h-full object-cover object-right opacity-68 pointer-events-none"
+            />
+          )}
           <div
             aria-hidden="true"
-            className="absolute inset-0 pointer-events-none opacity-45"
+            className="absolute inset-0 pointer-events-none bg-gradient-to-r from-slate-950/92 via-slate-900/76 to-slate-900/46"
+          />
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 pointer-events-none"
             style={{
               backgroundImage:
-                'radial-gradient(circle at 90% 10%, rgba(37,99,235,0.5), transparent 50%)',
+                'radial-gradient(circle at 88% 12%, rgba(56,189,248,0.24), transparent 48%)',
             }}
           />
 
           <div className="relative z-10 flex items-start justify-between gap-4">
-            <div>
-              <p className="text-xs font-medium text-blue-200">
+            <div className="space-y-2">
+              <p className="type-meta font-medium text-blue-200">
                 {responsibleOnly ? 'Mis ubicaciones asignadas' : 'Ubicaciones ocupadas (A–L)'}
               </p>
-              <div className="flex items-baseline gap-2.5 mt-2">
-                <span className="font-mono text-4xl sm:text-5xl font-bold tabular-nums tracking-tight">
+              <div className="flex items-baseline gap-3">
+                <span className="type-kpi-hero text-white">
                   {loading ? '—' : stats.uniqueLocations}
                 </span>
                 {!responsibleOnly && (
-                  <span className="font-mono text-lg text-slate-400 tabular-nums">/ 648</span>
+                  <span className="font-mono text-lg text-slate-300/80 tabular-nums">/ 648</span>
                 )}
               </div>
               {!loading && (stats.skuCount > 0 || stats.emptyCount > 0) && (
-                <p className="text-xs text-slate-300 mt-1 font-mono tabular-nums">
+                <p className="type-meta text-slate-200/90 font-mono tabular-nums">
                   {stats.skuCount} {stats.skuCount === 1 ? 'SKU' : 'SKUs'}
                   {stats.emptyCount > 0
                     ? ` · ${stats.emptyCount} ${stats.emptyCount === 1 ? 'vacío' : 'vacíos'}`
@@ -141,56 +161,80 @@ export function BentoSummary({
                 </p>
               )}
             </div>
-            <div className="w-11 h-11 rounded-2xl bg-white/10 flex items-center justify-center shrink-0">
-              <Boxes className="w-5 h-5 text-blue-300" />
+            <div className="w-12 h-12 rounded-2xl glass-dark-chip flex items-center justify-center shrink-0">
+              <Boxes className="w-5 h-5 text-blue-200" />
             </div>
           </div>
 
-          <div className="relative z-10 mt-8 pt-5 border-t border-white/10 flex flex-wrap items-center justify-between gap-4">
-            <div className="flex flex-wrap items-center gap-6">
-              <div>
-                <p className="text-xs text-slate-400">Disponibles</p>
-                <p className="font-mono text-xl font-bold tabular-nums">
-                  {loading ? '—' : stats.totalSaldo}{' '}
-                  <span className="text-xs font-normal text-slate-400">pzs</span>
-                </p>
+          <div className="relative z-10 mt-8 pt-6 border-t border-white/15 space-y-5">
+            {!loading && stats.totalInicial > 0 && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-4 type-meta text-slate-300/90 font-mono tabular-nums">
+                  <span>Nivel de surtido disponible</span>
+                  <span>
+                    {Math.min(100, Math.round((stats.totalSaldo / stats.totalInicial) * 100))}%
+                  </span>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-white/12 overflow-hidden">
+                  <motion.div
+                    initial={{ scaleX: 0 }}
+                    animate={{
+                      scaleX: Math.max(
+                        0.02,
+                        Math.min(1, stats.totalSaldo / Math.max(1, stats.totalInicial))
+                      ),
+                    }}
+                    transition={{ duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
+                    className="h-full w-full origin-left rounded-full bg-gradient-to-r from-blue-400 to-sky-300"
+                  />
+                </div>
               </div>
-              <div>
-                <p className="text-xs text-slate-400">Iniciales</p>
-                <p className="font-mono text-xl font-bold tabular-nums">
-                  {loading ? '—' : stats.totalInicial}{' '}
-                  <span className="text-xs font-normal text-slate-400">pzs</span>
-                </p>
-              </div>
-            </div>
-
-            {!hideScannerButton && (
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.96 }}
-                onClick={onOpenScanner}
-                className="min-h-[46px] px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <ScanLine className="w-4 h-4" />
-                <span>Escanear QR</span>
-              </motion.button>
             )}
+
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex flex-wrap items-center gap-6">
+                <div>
+                  <p className="type-meta text-slate-300">Disponibles</p>
+                  <p className="font-mono text-2xl font-bold tabular-nums text-white mt-0.5">
+                    {loading ? '—' : stats.totalSaldo}{' '}
+                    <span className="text-xs font-normal text-slate-300">pzs</span>
+                  </p>
+                </div>
+                <div>
+                  <p className="type-meta text-slate-300">Iniciales</p>
+                  <p className="font-mono text-2xl font-bold tabular-nums text-white mt-0.5">
+                    {loading ? '—' : stats.totalInicial}{' '}
+                    <span className="text-xs font-normal text-slate-300">pzs</span>
+                  </p>
+                </div>
+              </div>
+
+              {!hideScannerButton && (
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.96 }}
+                  onClick={onOpenScanner}
+                  className="min-h-[48px] px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold flex items-center gap-2 transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-lg shadow-slate-950/35 hover:shadow-blue-500/25"
+                >
+                  <ScanLine className="w-4 h-4" />
+                  <span>Escanear QR</span>
+                </motion.button>
+              )}
+            </div>
           </div>
         </motion.div>
 
-        <div className="md:col-span-5 grid grid-cols-2 gap-4 sm:gap-5">
+        <div className="md:col-span-5 grid grid-cols-2 gap-4">
           <motion.button
             type="button"
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.25, delay: 0.05, ease: [0.16, 1, 0.3, 1] }}
-            whileHover={{ y: -2 }}
-            whileTap={{ scale: 0.98 }}
             onClick={() => onGoToRack('por_vencer')}
-            className={`text-left rounded-3xl border p-5 flex flex-col justify-between transition-colors cursor-pointer ${
+            className={`group text-left rounded-3xl p-6 flex flex-col justify-between cursor-pointer glass-panel glass-interactive ${
               stats.expiringCount > 0
-                ? 'bg-amber-50/70 border-amber-300/90 hover:bg-amber-50'
-                : 'bg-white border-slate-200/90 hover:bg-slate-50'
+                ? '!bg-amber-50/82 !border-amber-200/80 hover:!bg-amber-50/95'
+                : 'hover:bg-white/95'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
@@ -203,7 +247,7 @@ export function BentoSummary({
               >
                 <AlertTriangle className="w-5 h-5" />
               </div>
-              <ArrowRight className="w-4 h-4 text-slate-400" />
+              <ArrowRight className="w-4 h-4 text-slate-400 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-slate-700" />
             </div>
             <div className="mt-4">
               <p
@@ -224,13 +268,11 @@ export function BentoSummary({
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.25, delay: 0.09, ease: [0.16, 1, 0.3, 1] }}
-            whileHover={{ y: -2 }}
-            whileTap={{ scale: 0.98 }}
             onClick={() => onGoToRack('agotados')}
-            className={`text-left rounded-3xl border p-5 flex flex-col justify-between transition-colors cursor-pointer ${
+            className={`group text-left rounded-3xl p-6 flex flex-col justify-between cursor-pointer glass-panel glass-interactive ${
               stats.depletedCount > 0
-                ? 'bg-rose-50/60 border-rose-200 hover:bg-rose-50'
-                : 'bg-white border-slate-200/90 hover:bg-slate-50'
+                ? '!bg-rose-50/80 !border-rose-200/80 hover:!bg-rose-50/95'
+                : 'hover:bg-white/95'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
@@ -243,7 +285,7 @@ export function BentoSummary({
               >
                 <PackageX className="w-5 h-5" />
               </div>
-              <ArrowRight className="w-4 h-4 text-slate-400" />
+              <ArrowRight className="w-4 h-4 text-slate-400 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-slate-700" />
             </div>
             <div className="mt-4">
               <p
@@ -264,10 +306,8 @@ export function BentoSummary({
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.25, delay: 0.13, ease: [0.16, 1, 0.3, 1] }}
-            whileHover={{ y: -2 }}
-            whileTap={{ scale: 0.98 }}
             onClick={() => onGoToRack('con_saldo')}
-            className="col-span-2 bg-white hover:bg-slate-50 rounded-3xl border border-slate-200/90 p-5 flex items-center justify-between gap-3 transition-colors cursor-pointer"
+            className="group col-span-2 glass-panel glass-interactive hover:bg-white/95 rounded-3xl p-6 flex items-center justify-between gap-4 cursor-pointer"
           >
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
@@ -286,7 +326,7 @@ export function BentoSummary({
               <span className="font-mono text-2xl font-bold text-slate-900 tabular-nums">
                 {loading ? '—' : stats.withStockCount}
               </span>
-              <ArrowRight className="w-4 h-4 text-slate-400" />
+              <ArrowRight className="w-4 h-4 text-slate-400 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-blue-700" />
             </div>
           </motion.button>
         </div>
@@ -318,9 +358,9 @@ export function BentoSummary({
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.25, delay: 0.2, ease: [0.16, 1, 0.3, 1] }}
-          className="md:col-span-12 bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-6"
+          className="md:col-span-12 glass-panel rounded-3xl p-6"
         >
-          <h2 className="text-base sm:text-lg font-bold text-slate-900 mb-3">
+          <h2 className="type-h2 text-slate-900 mb-4">
             Últimos actualizados
           </h2>
 
@@ -371,12 +411,15 @@ export function BentoSummary({
                       >
                         {loc.descripcion || 'Sin descripción de producto'}
                       </p>
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500 mt-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 type-meta text-slate-500 mt-1">
                         {loc.lote && <span>Lote {loc.lote}</span>}
-                        {loc.talla && <span>Talla {loc.talla}</span>}
+                        {loc.talla && <span>· Talla {loc.talla}</span>}
+                        {loc.caducidad && (
+                          <span>· Cad. {formatCaducidadDisplay(loc.caducidad)}</span>
+                        )}
                         {loc.responsableFijo && (
                           <span className="text-slate-600 font-medium break-words">
-                            Resp. {loc.responsableFijo}
+                            · Resp. {loc.responsableFijo}
                           </span>
                         )}
                       </div>

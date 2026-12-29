@@ -15,6 +15,7 @@ import {
   getExpirationStatus,
   normalizeCaducidadMonthYear,
 } from '../utils/expiration';
+import { getSkuCatalogMap, lookupSkuDescription } from '../utils/skuDescriptionCatalog';
 import {
   BLUEPRINT_LIMITS,
   extractBayNumber,
@@ -38,6 +39,7 @@ interface LocatorFormSheetProps {
   templateLocator?: Locator | null;
   defaultRack?: RackLetter;
   presetUbicacion?: string | null;
+  presetResponsable?: string | null;
   existingLocators: Locator[];
   teamNames: string[];
   canCreateLocators?: boolean;
@@ -57,6 +59,7 @@ export function LocatorFormSheet({
   templateLocator = null,
   defaultRack = 'A',
   presetUbicacion = null,
+  presetResponsable = null,
   existingLocators,
   teamNames,
   canCreateLocators = true,
@@ -96,9 +99,11 @@ export function LocatorFormSheet({
   >('idle');
   const [showSkuSuggestions, setShowSkuSuggestions] = useState(false);
   const [showRespSuggestions, setShowRespSuggestions] = useState(false);
+  const [descAutoFilledFromCatalog, setDescAutoFilledFromCatalog] = useState(false);
 
   const wasOpenRef = useRef(false);
   const lastTargetKeyRef = useRef<string>('');
+  const lastAutoDescRef = useRef<string>('');
   const existingLocatorsRef = useRef(existingLocators);
   existingLocatorsRef.current = existingLocators;
   const onRackSelectedRef = useRef(onRackSelected);
@@ -132,6 +137,8 @@ export function LocatorFormSheet({
     setSaldoTouchedInEdit(false);
     setServerError(null);
     setAsyncCheckState('idle');
+    setDescAutoFilledFromCatalog(false);
+    lastAutoDescRef.current = '';
 
     if (editingLocator) {
       const rack = extractRackLetter(editingLocator.ubicacion);
@@ -161,6 +168,10 @@ export function LocatorFormSheet({
       const rack = extractRackLetter(norm);
       const bay = extractBayNumber(norm);
       const existingHere = existingLocatorsRef.current.filter((l) => l.ubicacion === norm);
+      const inheritedResp =
+        presetResponsable?.trim() ||
+        existingHere.find((l) => l.responsableFijo.trim())?.responsableFijo.trim() ||
+        '';
       setRackLetter(rack);
       onRackSelectedRef.current?.(rack);
       setBayNum(bay >= 1 && bay <= TOTAL_BAYS_PER_RACK ? bay : 1);
@@ -171,7 +182,7 @@ export function LocatorFormSheet({
       setCustomTalla('');
       setCantidadInicial(24);
       setSaldoActual(24);
-      setResponsableFijo(existingHere[0]?.responsableFijo ?? '');
+      setResponsableFijo(inheritedResp);
       setDescripcion('');
     } else {
       const targetRack: RackLetter = templateLocator
@@ -221,7 +232,7 @@ export function LocatorFormSheet({
         setDescripcion('');
       }
     }
-  }, [open, editingLocator, templateLocator, defaultRack, presetUbicacion]);
+  }, [open, editingLocator, templateLocator, defaultRack, presetUbicacion, presetResponsable]);
 
   useEffect(() => {
     if (!shaking) return;
@@ -353,13 +364,21 @@ export function LocatorFormSheet({
 
   const skuSuggestions = useMemo(() => {
     const map = new Map<string, string>();
+    // Priorizar catálogo de plantilla cargada
+    if (open) {
+      const catalogMap = getSkuCatalogMap();
+      for (const [code, desc] of Object.entries(catalogMap)) {
+        map.set(code, desc);
+      }
+    }
     for (const l of existingLocators) {
       if (!l.sku.trim()) continue;
-      const prev = map.get(l.sku) ?? '';
+      const code = normalizeSku(l.sku);
+      const prev = map.get(code) ?? '';
       if (!prev && l.descripcion.trim()) {
-        map.set(l.sku, l.descripcion.trim());
-      } else if (!map.has(l.sku)) {
-        map.set(l.sku, '');
+        map.set(code, l.descripcion.trim());
+      } else if (!map.has(code)) {
+        map.set(code, '');
       }
     }
     const q = sku.trim().toLowerCase();
@@ -370,7 +389,34 @@ export function LocatorFormSheet({
       )
       .slice(0, 6)
       .map(([code, desc]) => ({ sku: code, descripcion: desc }));
-  }, [existingLocators, sku]);
+  }, [open, existingLocators, sku]);
+
+  const applyCatalogDescriptionForSku = (rawSku: string) => {
+    const catalogDesc = lookupSkuDescription(rawSku);
+    const trimmedCurrent = descripcion.trim();
+    const canAutoReplace = !trimmedCurrent || descripcion === lastAutoDescRef.current;
+    if (catalogDesc && canAutoReplace) {
+      setDescripcion(catalogDesc);
+      lastAutoDescRef.current = catalogDesc;
+      setDescAutoFilledFromCatalog(true);
+    } else if (!catalogDesc && descripcion === lastAutoDescRef.current && lastAutoDescRef.current !== '') {
+      setDescripcion('');
+      lastAutoDescRef.current = '';
+      setDescAutoFilledFromCatalog(false);
+    }
+  };
+
+  const inheritedResponsableAtPreset = useMemo(() => {
+    if (!isAddingToPresetLocation) return '';
+    const direct = presetResponsable?.trim() ?? '';
+    if (direct) return direct;
+    const norm = presetUbicacion ? normalizeUbicacion(presetUbicacion) : '';
+    if (!norm) return '';
+    const existingHere = locatorsByUbicacion.get(norm) ?? [];
+    return existingHere.find((l) => l.responsableFijo.trim())?.responsableFijo.trim() ?? '';
+  }, [isAddingToPresetLocation, presetResponsable, presetUbicacion, locatorsByUbicacion]);
+
+  const shouldHideResponsableInput = isAddingToPresetLocation && Boolean(inheritedResponsableAtPreset);
 
   const responsableSuggestions = useMemo(() => {
     const set = new Set<string>(teamNames);
@@ -728,11 +774,15 @@ export function LocatorFormSheet({
                       onFocus={() => setShowSkuSuggestions(true)}
                       onBlur={() => {
                         setTimeout(() => setShowSkuSuggestions(false), 160);
-                        setSku((v) => v.trim().toUpperCase());
+                        const normalized = sku.trim().toUpperCase();
+                        setSku(normalized);
+                        applyCatalogDescriptionForSku(normalized);
                         setTouched((prev) => ({ ...prev, sku: true }));
                       }}
                       onChange={(e) => {
-                        setSku(e.target.value.toUpperCase().replace(/\s+/g, ''));
+                        const nextVal = e.target.value.toUpperCase().replace(/\s+/g, '');
+                        setSku(nextVal);
+                        applyCatalogDescriptionForSku(nextVal);
                         setTouched((prev) => ({ ...prev, sku: true }));
                       }}
                       placeholder="Ej. SKU-4092-BLK"
@@ -751,8 +801,12 @@ export function LocatorFormSheet({
                             onMouseDown={(e) => {
                               e.preventDefault();
                               setSku(item.sku);
-                              if (!descripcion.trim() && item.descripcion) {
+                              const canAutoReplace =
+                                !descripcion.trim() || descripcion === lastAutoDescRef.current;
+                              if (canAutoReplace && item.descripcion) {
                                 setDescripcion(item.descripcion);
+                                lastAutoDescRef.current = item.descripcion;
+                                setDescAutoFilledFromCatalog(Boolean(lookupSkuDescription(item.sku)));
                               }
                               setShowSkuSuggestions(false);
                             }}
@@ -784,55 +838,72 @@ export function LocatorFormSheet({
                     ) : null}
                   </div>
 
-                  <div className="space-y-1.5 relative">
-                    <label htmlFor="loc-responsable" className="text-sm font-semibold text-slate-800">
-                      Responsable *
-                    </label>
-                    <input
-                      id="loc-responsable"
-                      type="text"
-                      maxLength={BLUEPRINT_LIMITS.RESPONSABLE_MAX}
-                      value={responsableFijo}
-                      onFocus={() => setShowRespSuggestions(true)}
-                      onBlur={() => {
-                        setTimeout(() => setShowRespSuggestions(false), 160);
-                        setTouched((prev) => ({ ...prev, responsableFijo: true }));
-                      }}
-                      onChange={(e) => {
-                        setResponsableFijo(e.target.value);
-                        setTouched((prev) => ({ ...prev, responsableFijo: true }));
-                      }}
-                      placeholder="Nombre del responsable"
-                      className={`w-full min-h-[48px] px-4 rounded-xl border text-sm focus:outline-none focus:ring-2 ${
-                        showError('responsableFijo')
-                          ? 'border-rose-400 bg-rose-50/40 focus:ring-rose-500/20'
-                          : 'border-slate-300 bg-white focus:ring-blue-600/20'
-                      }`}
-                    />
-                    {showRespSuggestions && responsableSuggestions.length > 0 && (
-                      <div className="absolute left-0 right-0 top-[76px] z-30 bg-white rounded-2xl border border-slate-200 shadow-lg p-1.5">
-                        {responsableSuggestions.map((name) => (
-                          <button
-                            key={name}
-                            type="button"
-                            onMouseDown={(e) => {
-                              e.preventDefault();
-                              setResponsableFijo(name);
-                              setShowRespSuggestions(false);
-                            }}
-                            className="w-full min-h-[40px] px-3 py-1.5 rounded-xl text-left text-sm text-slate-800 hover:bg-blue-50 cursor-pointer"
-                          >
-                            {name}
-                          </button>
-                        ))}
+                  {shouldHideResponsableInput ? (
+                    <div className="space-y-1.5">
+                      <span className="text-sm font-semibold text-slate-800 block">
+                        Responsable asignado
+                      </span>
+                      <div className="min-h-[48px] px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 flex flex-col justify-center">
+                        <span className="text-sm font-semibold text-slate-900">
+                          {responsableFijo || inheritedResponsableAtPreset}
+                        </span>
+                        <span className="text-[11px] text-slate-500 leading-snug">
+                          Heredado de <span className="font-mono font-semibold">{ubicacion}</span>;
+                          para cambiarlo usa «Asignar responsable por rango».
+                        </span>
                       </div>
-                    )}
-                    {showError('responsableFijo') && (
-                      <p className="text-xs font-medium text-rose-600">
-                        {effectiveErrors.responsableFijo}
-                      </p>
-                    )}
-                  </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5 relative">
+                      <label htmlFor="loc-responsable" className="text-sm font-semibold text-slate-800">
+                        Responsable *
+                      </label>
+                      <input
+                        id="loc-responsable"
+                        type="text"
+                        maxLength={BLUEPRINT_LIMITS.RESPONSABLE_MAX}
+                        value={responsableFijo}
+                        onFocus={() => setShowRespSuggestions(true)}
+                        onBlur={() => {
+                          setTimeout(() => setShowRespSuggestions(false), 160);
+                          setTouched((prev) => ({ ...prev, responsableFijo: true }));
+                        }}
+                        onChange={(e) => {
+                          setResponsableFijo(e.target.value);
+                          setTouched((prev) => ({ ...prev, responsableFijo: true }));
+                        }}
+                        placeholder="Nombre del responsable"
+                        className={`w-full min-h-[48px] px-4 rounded-xl border text-sm focus:outline-none focus:ring-2 ${
+                          showError('responsableFijo')
+                            ? 'border-rose-400 bg-rose-50/40 focus:ring-rose-500/20'
+                            : 'border-slate-300 bg-white focus:ring-blue-600/20'
+                        }`}
+                      />
+                      {showRespSuggestions && responsableSuggestions.length > 0 && (
+                        <div className="absolute left-0 right-0 top-[76px] z-30 bg-white rounded-2xl border border-slate-200 shadow-lg p-1.5">
+                          {responsableSuggestions.map((name) => (
+                            <button
+                              key={name}
+                              type="button"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                setResponsableFijo(name);
+                                setShowRespSuggestions(false);
+                              }}
+                              className="w-full min-h-[40px] px-3 py-1.5 rounded-xl text-left text-sm text-slate-800 hover:bg-blue-50 cursor-pointer"
+                            >
+                              {name}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {showError('responsableFijo') && (
+                        <p className="text-xs font-medium text-rose-600">
+                          {effectiveErrors.responsableFijo}
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div className="space-y-1.5">
@@ -849,10 +920,20 @@ export function LocatorFormSheet({
                     rows={2}
                     maxLength={BLUEPRINT_LIMITS.DESCRIPCION_MAX}
                     value={descripcion}
-                    onChange={(e) => setDescripcion(e.target.value)}
+                    onChange={(e) => {
+                      setDescripcion(e.target.value);
+                      if (descAutoFilledFromCatalog && e.target.value !== lastAutoDescRef.current) {
+                        setDescAutoFilledFromCatalog(false);
+                      }
+                    }}
                     placeholder="Nombre o descripción del producto (ej. Playera algodón cuello redondo negra)"
                     className="w-full px-4 py-3 rounded-xl border border-slate-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-600/20 resize-none"
                   />
+                  {descAutoFilledFromCatalog && descripcion.trim() && (
+                    <p className="text-[11px] font-medium text-emerald-700">
+                      Descripción cargada automáticamente desde la plantilla de SKUs.
+                    </p>
+                  )}
                 </div>
 
                 <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/90 space-y-3">

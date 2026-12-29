@@ -354,7 +354,7 @@ export function HistoryKpiPanel({
     <div className="space-y-4">
       {/* Fila 1: 4 indicadores clave (KPIs) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white rounded-2xl border border-slate-200/90 p-4">
+        <div className="glass-panel rounded-2xl p-4">
           <p className="text-xs font-medium text-slate-500">Movimientos</p>
           <p className="font-mono text-2xl sm:text-[26px] font-bold text-slate-900 tabular-nums mt-1 leading-none">
             {loading ? '—' : formatNumber(summaryStats.totalMovements)}
@@ -366,7 +366,7 @@ export function HistoryKpiPanel({
           </p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200/90 p-4">
+        <div className="glass-panel rounded-2xl p-4">
           <p className="text-xs font-medium text-slate-500">Piezas surtidas</p>
           <p className="font-mono text-2xl sm:text-[26px] font-bold text-blue-700 tabular-nums mt-1 leading-none">
             {loading ? '—' : formatNumber(summaryStats.discountedPieces)}
@@ -378,7 +378,7 @@ export function HistoryKpiPanel({
           </p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200/90 p-4">
+        <div className="glass-panel rounded-2xl p-4">
           <p className="text-xs font-medium text-slate-500">Ritmo diario</p>
           <p className="font-mono text-2xl sm:text-[26px] font-bold text-slate-900 tabular-nums mt-1 leading-none">
             {loading ? '—' : formatNumber(summaryStats.avgPiecesPerDay)}
@@ -390,7 +390,7 @@ export function HistoryKpiPanel({
           </p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200/90 p-4">
+        <div className="glass-panel rounded-2xl p-4">
           <p className="text-xs font-medium text-slate-500">Ajustes aplicados</p>
           <p className="font-mono text-2xl sm:text-[26px] font-bold text-slate-900 tabular-nums mt-1 leading-none">
             {loading ? '—' : formatNumber(summaryStats.adjustmentsCount)}
@@ -406,7 +406,7 @@ export function HistoryKpiPanel({
       </div>
 
       {/* Fila 2: Gráfico 1 — Piezas surtidas por día (barras con eje Y y valores visibles) */}
-      <section className="bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-6 space-y-4">
+      <section className="glass-panel rounded-3xl p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
           <div className="space-y-1 min-w-0">
             <div className="flex items-center gap-2">
@@ -619,7 +619,7 @@ export function HistoryKpiPanel({
       {/* Fila 3: 3 gráficos operativos comparativos en grid de 3 columnas */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
         {/* Gráfico 2: Demanda por Rack */}
-        <section className="bg-white rounded-3xl border border-slate-200/90 p-5 flex flex-col gap-4">
+        <section className="glass-panel rounded-3xl p-6 flex flex-col gap-4">
           <div className="flex items-start justify-between gap-2">
             <div>
               <div className="flex items-center gap-2">
@@ -720,7 +720,7 @@ export function HistoryKpiPanel({
         </section>
 
         {/* Gráfico 3: Productividad por operador */}
-        <section className="bg-white rounded-3xl border border-slate-200/90 p-5 flex flex-col gap-4">
+        <section className="glass-panel rounded-3xl p-6 flex flex-col gap-4">
           <div className="flex items-start justify-between gap-2">
             <div>
               <div className="flex items-center gap-2">
@@ -816,7 +816,7 @@ export function HistoryKpiPanel({
         </section>
 
         {/* Gráfico 4: Top SKUs con más movimiento */}
-        <section className="bg-white rounded-3xl border border-slate-200/90 p-5 flex flex-col gap-4">
+        <section className="glass-panel rounded-3xl p-6 flex flex-col gap-4">
           <div className="flex items-start justify-between gap-2">
             <div>
               <div className="flex items-center gap-2">

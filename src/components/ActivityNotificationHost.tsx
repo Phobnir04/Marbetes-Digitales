@@ -7,6 +7,7 @@ import {
   normalizeUbicacion,
   UBICACION_REGEX,
 } from '../utils/validation';
+import { MOTION_EASE, SPRING_POP } from '../utils/motionTokens';
 
 export interface ActivityToastItem {
   toastId: string;
@@ -93,11 +94,17 @@ export function ActivityNotificationHost({
                   onDismiss(toastId);
                 }
               }}
-              initial={{ opacity: 0, y: 12, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 8, scale: 0.96 }}
-              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-              className="pointer-events-auto relative overflow-hidden bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-lg rounded-2xl px-3.5 py-2.5 flex items-center gap-3"
+              initial={{ opacity: 0, y: 12, scale: 0.94, filter: 'blur(4px)' }}
+              animate={{ opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }}
+              exit={{
+                opacity: 0,
+                y: 8,
+                scale: 0.96,
+                filter: 'blur(3px)',
+                transition: { duration: 0.14, ease: MOTION_EASE.snappy },
+              }}
+              transition={SPRING_POP}
+              className="pointer-events-auto relative overflow-hidden glass-panel-elevated rounded-2xl px-3.5 py-2.5 flex items-center gap-3"
             >
               <div
                 className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${

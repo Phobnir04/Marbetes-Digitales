@@ -7,6 +7,7 @@ import {
   ChevronRight,
   HelpCircle,
 } from 'lucide-react';
+import { POPOVER_TRANSITION } from '../../utils/motionTokens';
 
 /* -------------------------------------------------------------------------- */
 /*                                   Tooltip                                  */
@@ -129,13 +130,12 @@ export function Popover({
           <motion.div
             role="dialog"
             aria-label={ariaLabel}
-            initial={{ opacity: 0, y: 6, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 4, scale: 0.97 }}
-            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+            initial={POPOVER_TRANSITION.initial}
+            animate={POPOVER_TRANSITION.animate}
+            exit={POPOVER_TRANSITION.exit}
             className={`absolute top-full mt-2 z-40 ${
-              align === 'left' ? 'left-0' : 'right-0'
-            } ${widthClass} rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200 shadow-xl p-4`}
+              align === 'left' ? 'left-0 origin-top-left' : 'right-0 origin-top-right'
+            } ${widthClass} rounded-2xl glass-panel-elevated p-4`}
           >
             {typeof children === 'function' ? children(() => setOpen(false)) : children}
           </motion.div>
@@ -544,7 +544,7 @@ export function EmptyState({
   onAction,
 }: EmptyStateProps) {
   return (
-    <div className="bg-white rounded-3xl border border-slate-200/90 p-8 sm:p-12 text-center space-y-3">
+    <div className="glass-panel rounded-3xl p-8 sm:p-12 text-center space-y-4">
       <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-500 flex items-center justify-center mx-auto">
         {icon}
       </div>

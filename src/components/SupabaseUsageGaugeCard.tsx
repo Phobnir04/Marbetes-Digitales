@@ -180,7 +180,7 @@ export function SupabaseUsageGaugeCard({
     : 0;
 
   return (
-    <div className="bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-6 space-y-5">
+    <div className="glass-panel rounded-3xl p-6 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">

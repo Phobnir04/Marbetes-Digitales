@@ -25,6 +25,8 @@ import type {
   RelocateProductInput,
   RelocateProductResult,
   SessionStatus,
+  SkuCatalogEntry,
+  SkuCatalogUpsertResult,
   SkuChangeHistoryEntry,
   SupabaseUsageMetrics,
   UpdateLocatorInput,
@@ -134,4 +136,15 @@ export interface IWarehouseRepository {
   fetchSkuChangeHistory(): Promise<SkuChangeHistoryEntry[]>;
 
   fetchSupabaseUsageMetrics(): Promise<SupabaseUsageMetrics>;
+
+  fetchSkuCatalog(): Promise<SkuCatalogEntry[]>;
+
+  upsertSkuCatalogBulk(
+    entries: SkuCatalogEntry[],
+    mode: 'merge' | 'replace'
+  ): Promise<SkuCatalogUpsertResult>;
+
+  deleteSkuCatalogEntry(sku: string): Promise<void>;
+
+  clearSkuCatalog(): Promise<void>;
 }

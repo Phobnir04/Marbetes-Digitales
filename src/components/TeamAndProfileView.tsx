@@ -228,12 +228,12 @@ export function TeamAndProfileView({
 
   return (
     <div className="space-y-6 pb-8">
-      <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+      <h1 className="type-h1 text-slate-900">
         {permissions.canManageUsers ? 'Cuenta y equipo' : 'Mi cuenta'}
       </h1>
 
       {/* Mi cuenta */}
-      <div className="bg-white rounded-3xl border border-slate-200/90 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+      <div className="glass-panel rounded-3xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
         <div className="flex items-center gap-4 min-w-0">
           <div className="w-14 h-14 rounded-2xl bg-slate-900 text-white flex items-center justify-center shrink-0">
             <User className="w-6 h-6" />
@@ -267,7 +267,7 @@ export function TeamAndProfileView({
 
       {/* Gestión de usuarios (solo Admin, Gerente y Supervisor) */}
       {permissions.canManageUsers && (
-        <div className="bg-white rounded-3xl border border-slate-200/90 p-6 space-y-5">
+        <div className="glass-panel rounded-3xl p-6 space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">

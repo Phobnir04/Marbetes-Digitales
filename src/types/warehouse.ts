@@ -405,3 +405,15 @@ export interface SkuChangeHistoryEntry {
   actorRole: string;
   createdAt: string;
 }
+
+export interface SkuCatalogEntry {
+  sku: string;
+  descripcion: string;
+}
+
+export interface SkuCatalogUpsertResult {
+  total: number;
+  added: number;
+  updated: number;
+}
+

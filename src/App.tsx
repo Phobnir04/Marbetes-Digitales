@@ -47,6 +47,7 @@ import {
   extractLocatorIdFromLocation,
   getAppBasePath,
 } from './utils/qrUrl';
+import { SPRING_TAB, VIEW_TRANSITION } from './utils/motionTokens';
 import {
   buildUbicacionRange,
   compareLocators,
@@ -79,9 +80,12 @@ import { QrScannerSheet } from './components/QrScannerSheet';
 import { RackListView } from './components/RackListView';
 import { RangeLocatorModal, type RangeModalMode } from './components/RangeLocatorModal';
 import { RelocateProductModal } from './components/RelocateProductModal';
+import { SkuCatalogModal } from './components/SkuCatalogModal';
 import { SnackbarHost } from './components/SnackbarHost';
 import { TeamAndProfileView } from './components/TeamAndProfileView';
+import { AmbientWarehouseBackdrop } from './components/ui/AmbientWarehouseBackdrop';
 import { Popover } from './components/ui/Primitives';
+import { setSkuCatalogCache } from './utils/skuDescriptionCatalog';
 
 const DEFAULT_QR_FAB_POSITION: QrFabPosition = { x: 1, y: 0.72 };
 
@@ -186,9 +190,11 @@ function WarehouseWorkspace() {
   const [rangeDefaultRack, setRangeDefaultRack] = useState<RackLetter>('A');
   const [rangeDefaultMode, setRangeDefaultMode] = useState<RangeModalMode>('create');
   const [csvImportOpen, setCsvImportOpen] = useState(false);
+  const [skuCatalogOpen, setSkuCatalogOpen] = useState(false);
   const [editingLocator, setEditingLocator] = useState<Locator | null>(null);
   const [templateLocator, setTemplateLocator] = useState<Locator | null>(null);
   const [presetFormUbicacion, setPresetFormUbicacion] = useState<string | null>(null);
+  const [presetFormResponsable, setPresetFormResponsable] = useState<string | null>(null);
   const [qrLocator, setQrLocator] = useState<Locator | null>(null);
   const [batchQrLocators, setBatchQrLocators] = useState<Locator[] | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
@@ -288,6 +294,26 @@ function WarehouseWorkspace() {
     },
     [pushSnackbar, formatErrorMessage]
   );
+
+  // Sincroniza una vez por sesión el catálogo central SKU -> Descripción desde Supabase
+  // para que todas las PC y handhelds tengan la misma plantilla en caché local instantánea.
+  useEffect(() => {
+    if (!userProfile?.uid) return;
+    let cancelled = false;
+    void warehouseRepository
+      .fetchSkuCatalog()
+      .then((entries) => {
+        if (!cancelled) {
+          setSkuCatalogCache(entries);
+        }
+      })
+      .catch(() => {
+        // Silencioso al iniciar: si aún no se ejecuta sql/sku_catalog.sql, no bloquea la app.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userProfile?.uid]);
 
   const ensureRackLoaded = useCallback(
     async (rack: RackLetter | 'TODOS', force = false, silent = false) => {
@@ -829,6 +855,7 @@ function WarehouseWorkspace() {
     if (!permissions?.canEditLocators) return;
     setTemplateLocator(null);
     setPresetFormUbicacion(null);
+    setPresetFormResponsable(null);
     setEditingLocator(locator);
     setFormOpen(true);
   };
@@ -837,16 +864,19 @@ function WarehouseWorkspace() {
     if (!permissions?.canCreateLocators) return;
     setEditingLocator(null);
     setPresetFormUbicacion(null);
+    setPresetFormResponsable(null);
     setTemplateLocator(locator);
     setFormOpen(true);
   };
 
-  const handleOpenAddSkuAtLocation = (ubicacion: string) => {
+  const handleOpenAddSkuAtLocation = (ubicacion: string, responsableFijo?: string) => {
     if (!permissions?.canCreateLocators) return;
     setEditingLocator(null);
     setTemplateLocator(null);
     setPresetFormUbicacion(ubicacion);
+    setPresetFormResponsable(responsableFijo?.trim() || null);
     setFormOpen(true);
+    void ensureRackLoaded(extractRackLetter(ubicacion));
   };
 
   const handleOpenRangeModal = useCallback(
@@ -1471,15 +1501,16 @@ function WarehouseWorkspace() {
 
   if (!authReady) {
     return (
-      <div className="min-h-screen warehouse-mesh p-4 sm:p-8" aria-busy="true" aria-label="Cargando aplicación">
-        <div className="max-w-6xl mx-auto space-y-5">
-          <div className="h-14 rounded-2xl bg-white border border-slate-200 px-5 flex items-center justify-between">
+      <div className="relative min-h-screen warehouse-mesh p-4 sm:p-8" aria-busy="true" aria-label="Cargando aplicación">
+        <AmbientWarehouseBackdrop emphasis="workspace" />
+        <div className="max-w-6xl mx-auto space-y-6">
+          <div className="h-14 rounded-2xl glass-surface border border-white/70 px-6 flex items-center justify-between">
             <div className="h-5 w-44 rounded-md skeleton-shimmer" />
             <div className="h-8 w-24 rounded-xl skeleton-shimmer" />
           </div>
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <div className="lg:col-span-7 bg-white rounded-3xl border border-slate-200 overflow-hidden">
-              <div className="bg-slate-900 p-6 flex justify-between items-end">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-7 glass-panel rounded-3xl overflow-hidden">
+              <div className="glass-hero-dark p-6 flex justify-between items-end">
                 <div className="space-y-2">
                   <div className="h-3.5 w-40 rounded-md skeleton-shimmer-dark" />
                   <div className="h-9 w-28 rounded-lg skeleton-shimmer-dark" />
@@ -1492,7 +1523,7 @@ function WarehouseWorkspace() {
                 ))}
               </div>
             </div>
-            <div className="lg:col-span-5 bg-white rounded-3xl border border-slate-200 p-6 space-y-4">
+            <div className="lg:col-span-5 glass-panel rounded-3xl p-6 space-y-4">
               <div className="h-5 w-44 rounded-md skeleton-shimmer" />
               <div className="h-12 w-full rounded-xl skeleton-shimmer" />
               <div className="h-12 w-full rounded-xl skeleton-shimmer" />
@@ -1509,6 +1540,7 @@ function WarehouseWorkspace() {
       formOpen ||
       rangeModalOpen ||
       csvImportOpen ||
+      skuCatalogOpen ||
       qrLocator ||
       batchQrLocators ||
       locatorPendingDelete ||
@@ -1557,6 +1589,7 @@ function WarehouseWorkspace() {
             templateLocator={templateLocator}
             defaultRack={selectedRack === 'TODOS' ? 'A' : selectedRack}
             presetUbicacion={presetFormUbicacion}
+            presetResponsable={presetFormResponsable}
             existingLocators={locators}
             teamNames={teamNames}
             canCreateLocators={permissions?.canCreateLocators ?? false}
@@ -1565,6 +1598,7 @@ function WarehouseWorkspace() {
               setFormOpen(false);
               setTemplateLocator(null);
               setPresetFormUbicacion(null);
+              setPresetFormResponsable(null);
             }}
             onOpenRangeModal={permissions?.canCreateLocators ? handleOpenRangeModal : undefined}
             onCreate={handleCreateLocator}
@@ -1677,12 +1711,14 @@ function WarehouseWorkspace() {
   return (
     <>
       <div
-        className={`min-h-screen warehouse-mesh flex flex-col pb-24 md:pb-12 ${
+        className={`relative min-h-screen warehouse-mesh flex flex-col pb-24 md:pb-12 ${
           hideWorkspaceForPrint ? 'print:hidden' : ''
         }`}
       >
+        <AmbientWarehouseBackdrop emphasis="workspace" />
+
         {/* Navbar Escritorio */}
-        <header className="hidden md:flex sticky top-0 z-30 glass-surface border-b border-slate-200/80">
+        <header className="hidden md:flex sticky top-0 z-30 glass-surface border-b border-white/70">
           <div className="w-full max-w-7xl mx-auto px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
             <button
               type="button"
@@ -1696,7 +1732,7 @@ function WarehouseWorkspace() {
               Marbete Digital Picking
             </button>
 
-            <nav className="flex items-center gap-7 text-sm font-medium text-slate-600">
+            <nav className="flex items-center gap-8 text-sm font-medium text-slate-600">
               {navItems.map((item) => {
                 const active = visibleTab === item.id;
                 return (
@@ -1712,7 +1748,7 @@ function WarehouseWorkspace() {
                     {active && (
                       <motion.span
                         layoutId="desktopNavUnderline"
-                        transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                        transition={SPRING_TAB}
                         className="absolute left-0 right-0 -bottom-0.5 h-0.5 bg-blue-700 rounded-full"
                       />
                     )}
@@ -1739,7 +1775,7 @@ function WarehouseWorkspace() {
                 trigger={
                   <button
                     type="button"
-                    className="min-h-[44px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                    className="min-h-[44px] px-3 py-2 rounded-xl bg-white/70 hover:bg-white border border-white/80 text-slate-800 text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                   >
                     <User className="w-3.5 h-3.5 text-blue-700" />
                     <span>@{userProfile.username}</span>
@@ -1774,7 +1810,7 @@ function WarehouseWorkspace() {
         </header>
 
         {/* Encabezado Móvil */}
-        <header className="md:hidden px-4 pt-3.5 pb-2 flex items-center justify-between gap-2.5">
+        <header className="md:hidden px-4 pt-4 pb-2 flex items-center justify-between gap-3">
           <div className="min-w-0 flex-1">
             <span className="text-sm sm:text-base font-display font-bold tracking-tight text-slate-900 block leading-tight">
               Marbete Digital Picking
@@ -1790,7 +1826,7 @@ function WarehouseWorkspace() {
             <button
               type="button"
               onClick={() => setScannerOpen(true)}
-              className="min-h-[44px] px-3.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[44px] px-3.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer shadow-sm shadow-blue-900/20"
             >
               <ScanLine className="w-4 h-4" />
               <span>Escanear QR</span>
@@ -1798,14 +1834,13 @@ function WarehouseWorkspace() {
           )}
         </header>
 
-        <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-3 md:pt-8">
+        <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 md:pt-8">
           <AnimatePresence mode="wait">
             <motion.div
               key={visibleTab}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              initial={VIEW_TRANSITION.initial}
+              animate={VIEW_TRANSITION.animate}
+              exit={VIEW_TRANSITION.exit}
             >
               {visibleTab === 'escanear' && !permissions.canViewRack && (
                 <PickerScanHome
@@ -1852,6 +1887,11 @@ function WarehouseWorkspace() {
                   }
                   onOpenCsvImport={
                     permissions.canCreateLocators ? handleOpenCsvImport : undefined
+                  }
+                  onOpenSkuCatalog={
+                    permissions.canCreateLocators || permissions.canEditLocators
+                      ? () => setSkuCatalogOpen(true)
+                      : undefined
                   }
                   onOpenBatchQr={
                     permissions.canGenerateQr ? (visible) => setBatchQrLocators(visible) : undefined
@@ -1941,7 +1981,7 @@ function WarehouseWorkspace() {
         {/* Tab Bar inferior móvil */}
         <nav
           aria-label="Navegación principal"
-          className={`md:hidden fixed bottom-0 left-0 right-0 z-40 h-14 glass-surface border-t border-slate-200 grid items-center ${mobileNavGridClass}`}
+          className={`md:hidden fixed bottom-0 left-0 right-0 z-40 h-14 glass-surface border-t border-white/75 grid items-center ${mobileNavGridClass}`}
         >
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -1958,7 +1998,7 @@ function WarehouseWorkspace() {
                 {active && (
                   <motion.span
                     layoutId="mobileTabIndicator"
-                    transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                    transition={SPRING_TAB}
                     className="absolute top-0 w-10 h-0.5 bg-blue-700 rounded-b-full"
                   />
                 )}
@@ -1976,6 +2016,7 @@ function WarehouseWorkspace() {
         templateLocator={templateLocator}
         defaultRack={selectedRack === 'TODOS' ? 'A' : selectedRack}
         presetUbicacion={presetFormUbicacion}
+        presetResponsable={presetFormResponsable}
         existingLocators={locators}
         teamNames={teamNames}
         canCreateLocators={permissions.canCreateLocators}
@@ -1984,6 +2025,7 @@ function WarehouseWorkspace() {
           setFormOpen(false);
           setTemplateLocator(null);
           setPresetFormUbicacion(null);
+          setPresetFormResponsable(null);
         }}
         onOpenRangeModal={permissions.canCreateLocators ? handleOpenRangeModal : undefined}
         onCreate={handleCreateLocator}
@@ -2012,6 +2054,12 @@ function WarehouseWorkspace() {
         existingLocators={locators}
         onClose={() => setCsvImportOpen(false)}
         onImportValid={handleBulkImportLocators}
+      />
+
+      <SkuCatalogModal
+        open={skuCatalogOpen}
+        onClose={() => setSkuCatalogOpen(false)}
+        onCatalogUpdated={(summary) => pushSnackbar('success', summary)}
       />
 
       <DeleteLocatorModal

@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { CreateLocatorInput, Locator } from '../types/warehouse';
 import { formatCaducidadDisplay, getExpirationStatus } from '../utils/expiration';
+import { lookupSkuDescription } from '../utils/skuDescriptionCatalog';
 import {
   normalizeCsvDate,
   normalizeSku,
@@ -168,15 +169,17 @@ export function CsvImportModal({
       const rawQtyCell = cells[idxCantidad] ?? '';
       const parsedQty = parseStrictPositiveInt(rawQtyCell);
 
+      const normSku = normalizeSku(cells[idxSku] ?? '');
+      const rawDesc = idxDesc !== -1 ? (cells[idxDesc] ?? '').trim() : '';
       const payload: CreateLocatorInput = {
         ubicacion: rawUbicacion,
-        sku: normalizeSku(cells[idxSku] ?? ''),
+        sku: normSku,
         lote: idxLote !== -1 ? (cells[idxLote] ?? '').trim() : '',
         caducidad: idxCaducidad !== -1 ? normalizeCsvDate(cells[idxCaducidad] ?? '') : '',
         talla: idxTalla !== -1 ? normalizeStandardTalla(cells[idxTalla] ?? '') : '',
         cantidadInicial: parsedQty.value,
         responsableFijo: (cells[idxResp] ?? '').trim(),
-        descripcion: idxDesc !== -1 ? (cells[idxDesc] ?? '').trim() : '',
+        descripcion: rawDesc || lookupSkuDescription(normSku),
       };
 
       const validation = validateLocatorForm(payload, existingLocators);

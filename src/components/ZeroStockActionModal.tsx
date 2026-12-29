@@ -20,6 +20,7 @@ import {
   getExpirationStatus,
   normalizeCaducidadMonthYear,
 } from '../utils/expiration';
+import { lookupSkuDescription } from '../utils/skuDescriptionCatalog';
 import {
   BLUEPRINT_LIMITS,
   isValidCalendarDate,
@@ -105,6 +106,7 @@ export function ZeroStockActionModal({
 
   // Evita reiniciar el formulario cuando llega una actualización en tiempo real del mismo localizador
   const initializedForIdRef = useRef<string | null>(null);
+  const lastAutoDescRef = useRef('');
 
   useEffect(() => {
     if (!open || !locator) {
@@ -494,12 +496,28 @@ export function ZeroStockActionModal({
                           autoCorrect="off"
                           spellCheck={false}
                           value={replaceDraft.newSku}
-                          onChange={(e) =>
-                            setReplaceDraft((prev) => ({
-                              ...prev,
-                              newSku: e.target.value.toUpperCase(),
-                            }))
-                          }
+                          onChange={(e) => {
+                            const nextSku = e.target.value.toUpperCase();
+                            const catalogDesc = lookupSkuDescription(nextSku);
+                            setReplaceDraft((prev) => {
+                              const canAutoReplace =
+                                !prev.newDescripcion.trim() ||
+                                prev.newDescripcion === lastAutoDescRef.current;
+                              if (catalogDesc && canAutoReplace) {
+                                lastAutoDescRef.current = catalogDesc;
+                                return { ...prev, newSku: nextSku, newDescripcion: catalogDesc };
+                              }
+                              if (
+                                !catalogDesc &&
+                                prev.newDescripcion === lastAutoDescRef.current &&
+                                lastAutoDescRef.current !== ''
+                              ) {
+                                lastAutoDescRef.current = '';
+                                return { ...prev, newSku: nextSku, newDescripcion: '' };
+                              }
+                              return { ...prev, newSku: nextSku };
+                            });
+                          }}
                           placeholder="Ej. SKU-2045"
                           disabled={submitting}
                           className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-300 bg-white font-mono text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 disabled:bg-slate-50"

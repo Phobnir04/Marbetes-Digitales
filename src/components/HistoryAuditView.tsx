@@ -23,6 +23,7 @@ import { exportAuditMovementsCsv, exportSkuChangeHistoryCsv } from '../utils/csv
 import { normalizeSearchText } from '../utils/rackSearch';
 import { ROLE_LABELS } from '../utils/roles';
 import { extractRackLetter } from '../utils/validation';
+import { SPRING_TAB } from '../utils/motionTokens';
 import { HistoryKpiPanel } from './HistoryKpiPanel';
 import { Badge, EmptyState, Pagination } from './ui/Primitives';
 
@@ -303,27 +304,27 @@ export function HistoryAuditView({
           />
         </>
       ) : (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          <div className="bg-white rounded-2xl border border-slate-200/90 p-4">
-            <p className="text-xs font-medium text-slate-500">Registros</p>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="glass-panel rounded-2xl p-4">
+            <p className="type-meta font-medium text-slate-500">Registros</p>
             <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-1">
               {skuChangesLoading ? '—' : skuChangeStats.total}
             </p>
           </div>
-          <div className="bg-white rounded-2xl border border-slate-200/90 p-4">
-            <p className="text-xs font-medium text-slate-500">Resurtidos</p>
+          <div className="glass-panel rounded-2xl p-4">
+            <p className="type-meta font-medium text-slate-500">Resurtidos</p>
             <p className="font-mono text-2xl font-bold text-blue-700 tabular-nums mt-1">
               {skuChangesLoading ? '—' : skuChangeStats.restocks}
             </p>
           </div>
-          <div className="bg-white rounded-2xl border border-slate-200/90 p-4">
-            <p className="text-xs font-medium text-slate-500">Cambios de SKU</p>
+          <div className="glass-panel rounded-2xl p-4">
+            <p className="type-meta font-medium text-slate-500">Cambios de SKU</p>
             <p className="font-mono text-2xl font-bold text-emerald-700 tabular-nums mt-1">
               {skuChangesLoading ? '—' : skuChangeStats.replacements}
             </p>
           </div>
-          <div className="bg-white rounded-2xl border border-slate-200/90 p-4">
-            <p className="text-xs font-medium text-slate-500">Vaciados</p>
+          <div className="glass-panel rounded-2xl p-4">
+            <p className="type-meta font-medium text-slate-500">Vaciados</p>
             <p className="font-mono text-2xl font-bold text-slate-700 tabular-nums mt-1">
               {skuChangesLoading ? '—' : skuChangeStats.cleared}
             </p>
@@ -331,7 +332,7 @@ export function HistoryAuditView({
         </div>
       )}
 
-      <div className="bg-white rounded-2xl border border-slate-200/90 p-4 space-y-3">
+      <div className="glass-panel rounded-2xl p-4 space-y-4">
         <div className="relative">
           <Search className="w-5 h-5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
@@ -343,7 +344,7 @@ export function HistoryAuditView({
                 ? 'Buscar pedido, ubicación, SKU o persona...'
                 : 'Buscar ubicación, SKU anterior/nuevo, descripción o persona...'
             }
-            className="w-full min-h-[48px] pl-11 pr-10 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+            className="w-full min-h-[48px] pl-11 pr-10 rounded-xl command-input text-sm text-slate-900"
           />
           {searchQuery && (
             <button
@@ -386,7 +387,7 @@ export function HistoryAuditView({
                     {active && (
                       <motion.span
                         layoutId="historyTypeTab"
-                        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                        transition={SPRING_TAB}
                         className="absolute inset-0 bg-white rounded-lg shadow-sm"
                       />
                     )}
@@ -424,7 +425,7 @@ export function HistoryAuditView({
                     {active && (
                       <motion.span
                         layoutId="skuChangeFilterTab"
-                        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                        transition={SPRING_TAB}
                         className="absolute inset-0 bg-white rounded-lg shadow-sm"
                       />
                     )}
@@ -451,7 +452,7 @@ export function HistoryAuditView({
         </div>
       </div>
 
-      <div className="bg-white rounded-3xl border border-slate-200/90 overflow-hidden">
+      <div className="glass-panel rounded-3xl overflow-hidden">
         {historyMode === 'movimientos' ? (
           loading ? (
             <div className="p-5 space-y-3" aria-busy="true" aria-label="Cargando historial">

@@ -41,6 +41,8 @@ import {
   type RelocateProductInput,
   type RelocateProductResult,
   type SessionStatus,
+  type SkuCatalogEntry,
+  type SkuCatalogUpsertResult,
   type SkuChangeHistoryEntry,
   type SkuChangeSource,
   type SupabaseUsageMetrics,
@@ -100,6 +102,20 @@ function isMissingSessionRpcError(err: unknown): boolean {
     msg.includes('warehouse_sessions_') ||
     msg.includes('Could not find the function') ||
     msg.includes('PGRST202')
+  );
+}
+
+export const SKU_CATALOG_SQL_MISSING_ERROR =
+  'Falta ejecutar el archivo sql/sku_catalog.sql en Supabase para guardar la plantilla en la base de datos.';
+
+function isMissingSkuCatalogRpcError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes('warehouse_sku_catalog_') ||
+    msg.includes('warehouse_sku_catalog') ||
+    msg.includes('Could not find the function') ||
+    msg.includes('PGRST202') ||
+    msg.includes('42P01')
   );
 }
 
@@ -2014,6 +2030,128 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
       usageUpdatedAt: (raw.usage_updated_at ?? raw.usageUpdatedAt ?? null) as string | null,
       collectedAt: String(raw.collected_at ?? raw.collectedAt ?? new Date().toISOString()),
     };
+  }
+
+  async fetchSkuCatalog(): Promise<SkuCatalogEntry[]> {
+    const { token } = await requireSessionAuth();
+    let raw: unknown[];
+    try {
+      raw = await callSupabaseRpc<unknown[]>('warehouse_sku_catalog_list', {
+        p_token: token,
+      });
+    } catch (err) {
+      if (isMissingSkuCatalogRpcError(err)) {
+        throw new Error(SKU_CATALOG_SQL_MISSING_ERROR);
+      }
+      throw err;
+    }
+    if (!Array.isArray(raw)) return [];
+    const items: SkuCatalogEntry[] = [];
+    for (const rowInput of raw) {
+      const row = (rowInput ?? {}) as Record<string, unknown>;
+      const sku = normalizeSku(String(row.sku ?? '')).replace(/\s+/g, '');
+      const descripcion = String(row.descripcion ?? '').trim().slice(0, BLUEPRINT_LIMITS.DESCRIPCION_MAX);
+      if (sku && descripcion) {
+        items.push({ sku, descripcion });
+      }
+    }
+    return items;
+  }
+
+  async upsertSkuCatalogBulk(
+    entries: SkuCatalogEntry[],
+    mode: 'merge' | 'replace'
+  ): Promise<SkuCatalogUpsertResult> {
+    const { token } = await requireAuthorizedAuth(
+      (r) => {
+        const perms = getRolePermissions(r);
+        return perms.canCreateLocators || perms.canEditLocators;
+      },
+      'Tu rol no tiene permisos para editar la plantilla de descripciones SKU.'
+    );
+
+    const cleanEntries = entries
+      .map((entry) => ({
+        sku: normalizeSku(entry.sku).replace(/\s+/g, '').slice(0, BLUEPRINT_LIMITS.SKU_MAX),
+        descripcion: entry.descripcion
+          .replace(/[\r\n\t]+/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, BLUEPRINT_LIMITS.DESCRIPCION_MAX),
+      }))
+      .filter((entry) => entry.sku.length >= BLUEPRINT_LIMITS.SKU_MIN && entry.descripcion.length > 0);
+
+    if (cleanEntries.length === 0) {
+      throw new Error('No hay SKUs válidos para guardar.');
+    }
+
+    let raw: Record<string, unknown>;
+    try {
+      raw = await callSupabaseRpc<Record<string, unknown>>('warehouse_sku_catalog_upsert_bulk', {
+        p_token: token,
+        p_entries: cleanEntries,
+        p_mode: mode,
+      });
+    } catch (err) {
+      if (isMissingSkuCatalogRpcError(err)) {
+        throw new Error(SKU_CATALOG_SQL_MISSING_ERROR);
+      }
+      throw err;
+    }
+
+    return {
+      total: Number(raw?.total ?? cleanEntries.length),
+      added: Number(raw?.added ?? 0),
+      updated: Number(raw?.updated ?? 0),
+    };
+  }
+
+  async deleteSkuCatalogEntry(sku: string): Promise<void> {
+    const { token } = await requireAuthorizedAuth(
+      (r) => {
+        const perms = getRolePermissions(r);
+        return perms.canCreateLocators || perms.canEditLocators;
+      },
+      'Tu rol no tiene permisos para eliminar SKUs de la plantilla.'
+    );
+
+    const cleanSku = normalizeSku(sku).replace(/\s+/g, '').slice(0, BLUEPRINT_LIMITS.SKU_MAX);
+    if (!cleanSku) {
+      throw new Error('SKU inválido.');
+    }
+
+    try {
+      await callSupabaseRpc<unknown>('warehouse_sku_catalog_delete', {
+        p_token: token,
+        p_sku: cleanSku,
+      });
+    } catch (err) {
+      if (isMissingSkuCatalogRpcError(err)) {
+        throw new Error(SKU_CATALOG_SQL_MISSING_ERROR);
+      }
+      throw err;
+    }
+  }
+
+  async clearSkuCatalog(): Promise<void> {
+    const { token } = await requireAuthorizedAuth(
+      (r) => {
+        const perms = getRolePermissions(r);
+        return perms.canCreateLocators || perms.canEditLocators;
+      },
+      'Tu rol no tiene permisos para vaciar la plantilla.'
+    );
+
+    try {
+      await callSupabaseRpc<unknown>('warehouse_sku_catalog_clear', {
+        p_token: token,
+      });
+    } catch (err) {
+      if (isMissingSkuCatalogRpcError(err)) {
+        throw new Error(SKU_CATALOG_SQL_MISSING_ERROR);
+      }
+      throw err;
+    }
   }
 }
 
