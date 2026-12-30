@@ -1,5 +1,9 @@
 import { createClient } from '@supabase/supabase-js';
 import supabaseConfig from '../../supabase-config.json';
+import {
+  looksLikeInternalDbError,
+  reportAppError,
+} from '../utils/errorReporter';
 
 const SUPABASE_BASE_URL = supabaseConfig.url.replace(/\/+$/, '');
 const SUPABASE_ANON_KEY = supabaseConfig.anonKey;
@@ -225,6 +229,18 @@ export async function callSupabaseRpc<T>(
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), RPC_TIMEOUT_MS);
 
+  const extractLocatorRef = (): string => {
+    const candidate =
+      params.p_locator_id ??
+      params.p_locator_ref ??
+      params.p_source_id ??
+      params.p_ubicacion ??
+      params.p_dest_ubicacion ??
+      params.p_id ??
+      '';
+    return typeof candidate === 'string' ? candidate.trim().slice(0, 64) : '';
+  };
+
   let response: Response;
   let rawText: string;
   try {
@@ -240,12 +256,19 @@ export async function callSupabaseRpc<T>(
     });
     rawText = await response.text();
   } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') {
-      throw new Error(
-        'Tiempo de espera agotado al conectar con Supabase. Verifica tu red e intenta de nuevo.'
-      );
-    }
-    throw new Error('Sin conexión con Supabase. Verifica tu red e intenta de nuevo.');
+    const isTimeout = err instanceof Error && err.name === 'AbortError';
+    const userMsg = isTimeout
+      ? 'Tiempo de espera agotado al conectar con Supabase. Verifica tu red e intenta de nuevo.'
+      : 'Sin conexión con Supabase. Verifica tu red e intenta de nuevo.';
+    const reported = reportAppError({
+      source: 'rpc',
+      pgCode: isTimeout ? 'TIMEOUT' : 'NETWORK',
+      rpcName: fnName,
+      locatorRef: extractLocatorRef(),
+      userMessage: userMsg,
+      technicalMessage: err instanceof Error ? err.message : String(err),
+    });
+    throw new Error(reported.displayMessage);
   } finally {
     clearTimeout(timeoutId);
   }
@@ -260,23 +283,79 @@ export async function callSupabaseRpc<T>(
     try {
       parsed = JSON.parse(rawText);
     } catch {
-      throw new Error('Supabase devolvió una respuesta inválida.');
+      const reported = reportAppError({
+        source: 'rpc',
+        pgCode: 'INVALID_JSON',
+        rpcName: fnName,
+        locatorRef: extractLocatorRef(),
+        userMessage: 'Supabase devolvió una respuesta inválida.',
+        technicalMessage: `Respuesta JSON inválida en ${fnName} (HTTP ${response.status})`,
+        context: { status: response.status },
+      });
+      throw new Error(reported.displayMessage);
     }
   }
 
   if (!response.ok) {
     const errBody = (parsed ?? {}) as SupabaseErrorBody;
     const rawMsg = errBody.message || '';
+    const errCode = errBody.code || `HTTP_${response.status}`;
+
+    const isOptionalSetupProbe =
+      (errCode === 'PGRST202' || rawMsg.includes('Could not find the function')) &&
+      (fnName.startsWith('warehouse_error_logs_') ||
+        fnName.startsWith('warehouse_sku_catalog_') ||
+        fnName === 'warehouse_relocate_events_list' ||
+        fnName === 'warehouse_users_get_qr_fab_position' ||
+        fnName === 'warehouse_users_save_qr_fab_position' ||
+        fnName === 'warehouse_users_has_responsibilities' ||
+        fnName === 'warehouse_relocate_alerts_pending' ||
+        fnName === 'warehouse_relocate_alerts_ack');
+
     if (
-      (errBody.code === 'PGRST202' || rawMsg.includes('Could not find the function')) &&
+      (errCode === 'PGRST202' || rawMsg.includes('Could not find the function')) &&
       (fnName.startsWith('warehouse_locators_') ||
         fnName.startsWith('warehouse_marbete_') ||
         fnName.startsWith('warehouse_movements_') ||
         fnName.startsWith('warehouse_summary_'))
     ) {
-      throw new Error(
-        'Falta ejecutar el código SQL actualizado de Racks A–L y movimientos en Supabase SQL Editor.'
-      );
+      const reported = reportAppError({
+        source: 'rpc',
+        pgCode: errCode,
+        rpcName: fnName,
+        locatorRef: extractLocatorRef(),
+        userMessage:
+          'Falta actualizar la configuración de base de datos. Ya se notificó al administrador.',
+        technicalMessage: rawMsg || `RPC no encontrado: ${fnName}`,
+        context: { status: response.status },
+      });
+      throw new Error(reported.displayMessage);
+    }
+
+    const isInternal = looksLikeInternalDbError(rawMsg) || response.status >= 500;
+    const isExpectedAuthOrValidation =
+      !isInternal &&
+      (errCode === '42501' ||
+        errCode === '22023' ||
+        rawMsg.toLowerCase().includes('contraseña') ||
+        rawMsg.toLowerCase().includes('solo hay ') ||
+        rawMsg.toLowerCase().includes('saldo insuficiente') ||
+        rawMsg.toLowerCase().includes('ya está registrado') ||
+        rawMsg.toLowerCase().includes('no encontrado'));
+
+    if (!isOptionalSetupProbe && !isExpectedAuthOrValidation) {
+      const reported = reportAppError({
+        source: 'rpc',
+        pgCode: errCode,
+        rpcName: fnName,
+        locatorRef: extractLocatorRef(),
+        userMessage: isInternal
+          ? 'No se pudo completar la operación en el servidor. Ya se guardó el reporte para revisión.'
+          : rawMsg || `Error al consultar el servidor (${response.status}).`,
+        technicalMessage: [rawMsg, errBody.details, errBody.hint].filter(Boolean).join(' | ') || `HTTP ${response.status}`,
+        context: { status: response.status },
+      });
+      throw new Error(reported.displayMessage);
     }
 
     throw new Error(rawMsg || `Error al consultar Supabase (${response.status}).`);

@@ -1,314 +1,341 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { QrCode, ScanLine, Search, X } from 'lucide-react';
+import { ScanLine, X } from 'lucide-react';
 import { extractLocatorRefFromScan } from '../utils/qrUrl';
-import { normalizeUbicacion, UBICACION_REGEX } from '../utils/validation';
 
 interface QrScannerSheetProps {
   open: boolean;
   onClose: () => void;
   onDetected: (locatorRef: string) => void;
+  onNotify?: (type: 'success' | 'error' | 'info', text: string) => void;
 }
 
-function isUrlOrQueryPayload(raw: string): boolean {
-  const lower = raw.trim().toLowerCase();
-  return (
-    lower.startsWith('http://') ||
-    lower.startsWith('https://') ||
-    lower.includes('localizador=')
-  );
-}
+// Umbrales estrictos para distinguir ráfagas del escáner hardware (ej. Zebra DataWedge)
+// frente a escritura manual humana en teclado.
+const MAX_INTER_KEY_MS = 85;
+const MAX_AVG_INTERVAL_MS = 60;
+const AUTO_FINISH_WAIT_MS = 130;
+const SCANNER_IDLE_TIMEOUT_MS = 20_000;
+const MIN_SCAN_LENGTH = 4;
+const MIN_COMMIT_BURST_LENGTH = 8;
 
-function isCompleteUbicacion(raw: string): boolean {
-  return UBICACION_REGEX.test(normalizeUbicacion(raw));
-}
-
-export function QrScannerSheet({ open, onClose, onDetected }: QrScannerSheetProps) {
-  const [scanInput, setScanInput] = useState('');
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [shaking, setShaking] = useState(false);
-
-  const inputRef = useRef<HTMLInputElement | null>(null);
+/**
+ * Escáner QR directo (sin submenú, sin campo visible ni cámara):
+ * - Permanece 100% inactivo cuando `open === false`.
+ * - Al activarse con el botón QR, enfoca un receptor oculto con `inputMode="none"`
+ *   (no abre el teclado en Android) y escucha exclusivamente ráfagas rápidas del lector físico.
+ * - Bloquea escritura manual lenta y pegado desde portapapeles.
+ * - Se desactiva automáticamente tras detectar un QR válido o por inactividad.
+ */
+export function QrScannerSheet({
+  open,
+  onClose,
+  onDetected,
+  onNotify,
+}: QrScannerSheetProps) {
+  const captureInputRef = useRef<HTMLInputElement | null>(null);
+  const bufferRef = useRef('');
+  const keyTimesRef = useRef<number[]>([]);
+  const blockedPasteRef = useRef(false);
   const handledRef = useRef(false);
-  const openedAtRef = useRef(0);
-  const autoOpenTimerRef = useRef<number | null>(null);
-  const lastChangeAtRef = useRef(0);
-  const burstCharsRef = useRef(0);
-  const prevLenRef = useRef(0);
+  const finishTimerRef = useRef<number | null>(null);
+  const idleTimerRef = useRef<number | null>(null);
+  const lastRejectNoticeRef = useRef(0);
 
-  const clearAutoOpenTimer = useCallback(() => {
-    if (autoOpenTimerRef.current !== null) {
-      window.clearTimeout(autoOpenTimerRef.current);
-      autoOpenTimerRef.current = null;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const onDetectedRef = useRef(onDetected);
+  onDetectedRef.current = onDetected;
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
+
+  const clearTimers = useCallback(() => {
+    if (finishTimerRef.current !== null) {
+      window.clearTimeout(finishTimerRef.current);
+      finishTimerRef.current = null;
+    }
+    if (idleTimerRef.current !== null) {
+      window.clearTimeout(idleTimerRef.current);
+      idleTimerRef.current = null;
     }
   }, []);
 
-  useEffect(() => {
-    if (!shaking) return;
-    const t = window.setTimeout(() => setShaking(false), 360);
-    return () => window.clearTimeout(t);
-  }, [shaking]);
-
-  useEffect(() => {
-    if (!open) return;
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', handleEsc);
-    return () => document.removeEventListener('keydown', handleEsc);
-  }, [open, onClose]);
-
-  useEffect(() => {
-    if (!open) {
-      clearAutoOpenTimer();
-      return;
+  const resetBuffer = useCallback(() => {
+    bufferRef.current = '';
+    keyTimesRef.current = [];
+    if (captureInputRef.current) {
+      captureInputRef.current.value = '';
     }
+    if (finishTimerRef.current !== null) {
+      window.clearTimeout(finishTimerRef.current);
+      finishTimerRef.current = null;
+    }
+  }, []);
 
-    openedAtRef.current = performance.now();
-    handledRef.current = false;
-    lastChangeAtRef.current = 0;
-    burstCharsRef.current = 0;
-    prevLenRef.current = 0;
-    setScanInput('');
-    setErrorMsg(null);
+  const notifyRejected = useCallback((message: string) => {
+    const now = performance.now();
+    if (now - lastRejectNoticeRef.current < 1600) return;
+    lastRejectNoticeRef.current = now;
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate([30, 30, 30]);
+    }
+    onNotifyRef.current?.('error', message);
+  }, []);
 
-    const rafId = window.requestAnimationFrame(() => {
-      inputRef.current?.focus({ preventScroll: true });
-    });
-    const focusTimer = window.setTimeout(() => {
-      inputRef.current?.focus({ preventScroll: true });
-    }, 90);
+  const focusHiddenReceiver = useCallback(() => {
+    const el = captureInputRef.current;
+    if (!el) return;
+    try {
+      el.focus({ preventScroll: true });
+    } catch {
+      el.focus();
+    }
+  }, []);
 
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      window.clearTimeout(focusTimer);
-      clearAutoOpenTimer();
-    };
-  }, [open, clearAutoOpenTimer]);
+  const isHardwareBurst = useCallback((times: number[]): boolean => {
+    if (times.length < MIN_SCAN_LENGTH) return false;
+    let totalGap = 0;
+    for (let i = 1; i < times.length; i += 1) {
+      const gap = times[i] - times[i - 1];
+      if (gap > MAX_INTER_KEY_MS) return false;
+      totalGap += gap;
+    }
+    const avgGap = totalGap / Math.max(1, times.length - 1);
+    return avgGap <= MAX_AVG_INTERVAL_MS;
+  }, []);
 
-  const handlePayload = useCallback(
-    (raw: string): boolean => {
-      const ref = extractLocatorRefFromScan(raw);
-      if (!ref) {
-        return false;
+  const commitScan = useCallback(
+    (rawPayload: string, bypassTimingCheck = false) => {
+      if (handledRef.current) return;
+      const trimmed = rawPayload.trim();
+      const times = [...keyTimesRef.current];
+      resetBuffer();
+
+      if (!trimmed) return;
+
+      if (blockedPasteRef.current) {
+        blockedPasteRef.current = false;
+        notifyRejected('Pegado bloqueado. Usa el escáner físico sobre el QR.');
+        return;
       }
-      if (handledRef.current) return true;
+
+      if (!bypassTimingCheck && !isHardwareBurst(times)) {
+        notifyRejected(
+          'Escritura manual bloqueada. Apunta el escáner al código QR físico.'
+        );
+        return;
+      }
+
+      const ref = extractLocatorRefFromScan(trimmed);
+      if (!ref) {
+        notifyRejected(
+          'Código QR no reconocido. Verifica que corresponda a un marbete válido.'
+        );
+        return;
+      }
+
       handledRef.current = true;
-      clearAutoOpenTimer();
+      clearTimers();
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
         navigator.vibrate(50);
       }
-      onClose();
-      onDetected(ref);
-      return true;
+      onCloseRef.current();
+      onDetectedRef.current(ref);
     },
-    [clearAutoOpenTimer, onClose, onDetected]
+    [clearTimers, isHardwareBurst, notifyRejected, resetBuffer]
   );
 
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const nextValue = e.target.value;
-    setScanInput(nextValue);
-    if (errorMsg) setErrorMsg(null);
-    clearAutoOpenTimer();
-
-    const now = performance.now();
-    const deltaChars = Math.max(0, nextValue.length - prevLenRef.current);
-    prevLenRef.current = nextValue.length;
-
-    if (now - lastChangeAtRef.current <= 75 && deltaChars > 0) {
-      burstCharsRef.current += deltaChars;
-    } else {
-      burstCharsRef.current = deltaChars;
-    }
-    lastChangeAtRef.current = now;
-
-    const trimmed = nextValue.trim();
-    if (!trimmed) {
-      burstCharsRef.current = 0;
+  useEffect(() => {
+    if (!open) {
+      clearTimers();
+      resetBuffer();
       return;
     }
 
-    const isBurstOrPaste = deltaChars >= 4 || burstCharsRef.current >= 6;
-    const isAutoCandidate =
-      isUrlOrQueryPayload(trimmed) || isCompleteUbicacion(trimmed) || isBurstOrPaste;
+    handledRef.current = false;
+    blockedPasteRef.current = false;
+    resetBuffer();
 
-    if (!isAutoCandidate) {
-      return;
-    }
+    const rafId = window.requestAnimationFrame(() => {
+      focusHiddenReceiver();
+    });
+    const retryFocusTimer = window.setTimeout(() => {
+      focusHiddenReceiver();
+    }, 80);
 
-    const ref = extractLocatorRefFromScan(trimmed);
-    if (ref) {
-      const delayMs = isBurstOrPaste || isUrlOrQueryPayload(trimmed) ? 90 : 140;
-      autoOpenTimerRef.current = window.setTimeout(() => {
-        handlePayload(trimmed);
-      }, delayMs);
-      return;
-    }
+    idleTimerRef.current = window.setTimeout(() => {
+      if (!handledRef.current) {
+        onCloseRef.current();
+        onNotifyRef.current?.('info', 'Escáner desactivado por inactividad.');
+      }
+    }, SCANNER_IDLE_TIMEOUT_MS);
 
-    if (isBurstOrPaste && trimmed.length >= 8) {
-      autoOpenTimerRef.current = window.setTimeout(() => {
-        if (!handledRef.current) {
-          setErrorMsg(
-            'Código no reconocido. Usa un QR de marbete, ID o ubicación A-01-1 a L-54-1.'
-          );
-          setShaking(true);
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (!open || handledRef.current) return;
+
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+
+      // Bloquea atajos de pegado (Ctrl+V / Cmd+V) mientras el escáner está armado.
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+        e.preventDefault();
+        blockedPasteRef.current = true;
+        resetBuffer();
+        notifyRejected('Pegado bloqueado. Escanea el código QR físico.');
+        return;
+      }
+
+      if (e.ctrlKey || e.metaKey || e.altKey) {
+        return;
+      }
+
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        if (bufferRef.current.length > 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          commitScan(bufferRef.current, false);
         }
-      }, 200);
-    }
-  };
+        return;
+      }
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    clearAutoOpenTimer();
-    setErrorMsg(null);
-    if (!scanInput.trim()) {
-      setErrorMsg('Escanea un QR o escribe la ubicación (ej. B-08-1).');
-      setShaking(true);
-      inputRef.current?.focus({ preventScroll: true });
+      if (e.key.length === 1) {
+        const now = performance.now();
+        const prevTimes = keyTimesRef.current;
+
+        if (prevTimes.length > 0) {
+          const gap = now - prevTimes[prevTimes.length - 1];
+          if (gap > MAX_INTER_KEY_MS) {
+            // Interrupción o tecleo humano lento: se rechaza el intento y se limpia.
+            e.preventDefault();
+            e.stopPropagation();
+            resetBuffer();
+            notifyRejected(
+              'Escritura manual bloqueada. Apunta el escáner al código QR físico.'
+            );
+            return;
+          }
+        }
+
+        // Evita que la ráfaga del escáner ensucie cualquier campo visible.
+        e.preventDefault();
+        e.stopPropagation();
+
+        bufferRef.current += e.key;
+        prevTimes.push(now);
+
+        if (finishTimerRef.current !== null) {
+          window.clearTimeout(finishTimerRef.current);
+        }
+        finishTimerRef.current = window.setTimeout(() => {
+          finishTimerRef.current = null;
+          if (bufferRef.current.length >= MIN_SCAN_LENGTH) {
+            commitScan(bufferRef.current, false);
+          } else {
+            resetBuffer();
+          }
+        }, AUTO_FINISH_WAIT_MS);
+      }
+    };
+
+    const handlePaste = (e: ClipboardEvent) => {
+      if (!open || handledRef.current) return;
+      e.preventDefault();
+      e.stopPropagation();
+      blockedPasteRef.current = true;
+      resetBuffer();
+      notifyRejected('Pegado bloqueado. Escanea el código QR físico.');
+    };
+
+    window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('paste', handlePaste, true);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(retryFocusTimer);
+      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('paste', handlePaste, true);
+      clearTimers();
+      resetBuffer();
+    };
+  }, [open, clearTimers, commitScan, focusHiddenReceiver, notifyRejected, resetBuffer]);
+
+  // Soporta lectores DataWedge en Android configurados para enviar texto completo en un solo evento (commitText).
+  const handleHiddenInput = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!open || handledRef.current) return;
+    const raw = e.target.value;
+    if (blockedPasteRef.current) {
+      blockedPasteRef.current = false;
+      resetBuffer();
       return;
     }
-    const ok = handlePayload(scanInput);
-    if (!ok) {
-      setErrorMsg(
-        'Código no reconocido. Usa un QR de marbete, ID o ubicación A-01-1 a L-54-1.'
+    if (raw.trim().length >= MIN_COMMIT_BURST_LENGTH) {
+      commitScan(raw, true);
+    } else if (raw.length > 0) {
+      // Cualquier ingreso corto por fuera de la ráfaga rápida se descarta.
+      resetBuffer();
+      notifyRejected(
+        'Escritura manual bloqueada. Apunta el escáner al código QR físico.'
       );
-      setShaking(true);
     }
   };
 
-  const handleBackdropClick = () => {
-    if (performance.now() - openedAtRef.current < 320) return;
-    if (handledRef.current) return;
-    onClose();
-  };
+  if (!open) {
+    return null;
+  }
 
   return (
-    <AnimatePresence>
-      {open && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={handleBackdropClick}
-            className="fixed inset-0 bg-slate-950/55 backdrop-blur-sm"
-          />
+    <>
+      <input
+        ref={captureInputRef}
+        type="text"
+        inputMode="none"
+        autoComplete="off"
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
+        tabIndex={-1}
+        aria-hidden="true"
+        onChange={handleHiddenInput}
+        onPaste={(e) => {
+          e.preventDefault();
+          blockedPasteRef.current = true;
+          resetBuffer();
+          notifyRejected('Pegado bloqueado. Escanea el código QR físico.');
+        }}
+        className="fixed -left-[9999px] top-0 w-px h-px opacity-0 pointer-events-none"
+      />
 
-          <motion.div
-            initial={{ y: '100%', opacity: 0.7 }}
-            animate={{
-              y: 0,
-              opacity: 1,
-              x: shaking ? [0, -6, 6, -4, 4, 0] : 0,
-            }}
-            exit={{ y: '100%', opacity: 0 }}
-            transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="qr-scanner-title"
-            className="relative z-10 w-full sm:max-w-lg max-h-[92vh] bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
+      <AnimatePresence>
+        <motion.div
+          role="status"
+          aria-live="polite"
+          initial={{ opacity: 0, y: -16 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -16 }}
+          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-[60] max-w-[calc(100vw-2rem)] px-3.5 py-2 rounded-2xl bg-emerald-950/95 text-white border border-emerald-400/50 shadow-2xl shadow-emerald-950/40 backdrop-blur-md flex items-center gap-2.5"
+        >
+          <span className="relative flex h-2.5 w-2.5 shrink-0">
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-400" />
+          </span>
+          <ScanLine className="w-4 h-4 text-emerald-300 shrink-0" />
+          <span className="text-xs font-semibold whitespace-nowrap">
+            Escáner activo · Lee el QR físico
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Desactivar escáner"
+            className="ml-1 min-w-[28px] min-h-[28px] rounded-lg bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
           >
-            <div className="sm:hidden pt-3 pb-1 flex justify-center shrink-0">
-              <div className="w-10 h-1.5 rounded-full bg-slate-300" />
-            </div>
-
-            <div className="px-6 py-4 border-b border-slate-200 glass-surface flex items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
-                  <ScanLine className="w-5 h-5" />
-                </div>
-                <div>
-                  <h2 id="qr-scanner-title" className="text-lg font-bold text-slate-900">
-                    Escanear QR
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Escanea el código o escribe la ubicación para abrir al instante
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Cerrar escáner"
-                className="min-w-[44px] min-h-[44px] rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="p-5 sm:p-6 space-y-4 overflow-y-auto">
-              {errorMsg && (
-                <div
-                  role="alert"
-                  className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs sm:text-sm font-medium"
-                >
-                  {errorMsg}
-                </div>
-              )}
-
-              <form onSubmit={handleSubmit} className="space-y-3">
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="scan-qr-input"
-                    className="text-xs font-semibold text-slate-700 block"
-                  >
-                    Lector QR o ubicación
-                  </label>
-                  <div className="relative flex items-center">
-                    <QrCode className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      ref={inputRef}
-                      id="scan-qr-input"
-                      type="text"
-                      autoFocus
-                      autoComplete="off"
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                      spellCheck={false}
-                      enterKeyHint="search"
-                      value={scanInput}
-                      onChange={handleInputChange}
-                      placeholder="Escanea el QR o escribe (ej. B-08-1)"
-                      className="w-full min-h-[52px] pl-10 pr-24 rounded-xl border border-slate-300 bg-white font-mono text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
-                    />
-                    <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
-                      {scanInput.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            clearAutoOpenTimer();
-                            setScanInput('');
-                            prevLenRef.current = 0;
-                            burstCharsRef.current = 0;
-                            setErrorMsg(null);
-                            inputRef.current?.focus({ preventScroll: true });
-                          }}
-                          aria-label="Limpiar código"
-                          className="w-9 h-9 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      )}
-                      <button
-                        type="submit"
-                        aria-label="Buscar marbete"
-                        className="w-10 h-10 rounded-lg bg-blue-700 hover:bg-blue-800 text-white flex items-center justify-center cursor-pointer"
-                      >
-                        <Search className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <p className="text-xs text-slate-500">
-                  Al detectar un QR válido o una ubicación completa (ej. <span className="font-mono font-semibold text-slate-700">B-08-1</span>), el marbete se abrirá en automático.
-                </p>
-              </form>
-            </div>
-          </motion.div>
-        </div>
-      )}
-    </AnimatePresence>
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </motion.div>
+      </AnimatePresence>
+    </>
   );
 }

@@ -2,7 +2,11 @@ import { createRoot } from 'react-dom/client';
 import { MotionConfig } from 'motion/react';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
+import { flushPendingErrorLogs, installGlobalErrorListeners } from './utils/errorReporter';
 import './index.css';
+
+installGlobalErrorListeners();
+void flushPendingErrorLogs();
 
 // Actualización automática pensada para APK/TWA (PWABuilder):
 // cuando se publica una nueva versión, el Service Worker se actualiza al volver a la app

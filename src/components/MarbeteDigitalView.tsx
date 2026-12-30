@@ -49,6 +49,7 @@ interface MarbeteDigitalViewProps {
   onBackToWorkspace?: () => void;
   onRequestLogin: () => void;
   onOpenScanner?: () => void;
+  scannerArmed?: boolean;
   hideScannerButton?: boolean;
   isApkMode?: boolean;
   onEditLocator?: (locator: Locator) => void;
@@ -86,6 +87,7 @@ export function MarbeteDigitalView({
   onBackToWorkspace,
   onRequestLogin,
   onOpenScanner,
+  scannerArmed = false,
   hideScannerButton = false,
   isApkMode = false,
   onEditLocator,
@@ -643,11 +645,16 @@ export function MarbeteDigitalView({
               <button
                 type="button"
                 onClick={onOpenScanner}
-                aria-label="Escanear siguiente QR"
-                className="min-h-[44px] px-3.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                aria-pressed={scannerArmed}
+                aria-label={scannerArmed ? 'Desactivar escáner QR' : 'Activar escáner QR'}
+                className={`min-h-[44px] px-3.5 rounded-xl text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  scannerArmed
+                    ? 'bg-emerald-600 hover:bg-emerald-700 ring-2 ring-emerald-300/60'
+                    : 'bg-blue-700 hover:bg-blue-800'
+                }`}
               >
-                <ScanLine className="w-4 h-4" />
-                <span>Escanear</span>
+                <ScanLine className={`w-4 h-4 ${scannerArmed ? 'animate-pulse' : ''}`} />
+                <span>{scannerArmed ? 'Activo' : 'Escanear'}</span>
               </button>
             )}
 

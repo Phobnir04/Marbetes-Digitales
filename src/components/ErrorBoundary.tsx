@@ -1,5 +1,6 @@
 import React, { Component, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
+import { reportAppError } from '../utils/errorReporter';
 
 interface Props {
   children: ReactNode;
@@ -8,6 +9,7 @@ interface Props {
 interface State {
   hasError: boolean;
   errorMessage: string;
+  errorCode: string;
   isPermissionError: boolean;
 }
 
@@ -15,6 +17,7 @@ export class ErrorBoundary extends Component<Props, State> {
   public state: State = {
     hasError: false,
     errorMessage: '',
+    errorCode: '',
     isPermissionError: false,
   };
 
@@ -30,15 +33,25 @@ export class ErrorBoundary extends Component<Props, State> {
       lower.includes('solo admin');
 
     const message = raw || 'Ocurrió un error inesperado.';
-    return { hasError: true, errorMessage: message, isPermissionError };
+    return { hasError: true, errorMessage: message, errorCode: '', isPermissionError };
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('ErrorBoundary capturó un fallo:', error, errorInfo);
+    const reported = reportAppError({
+      source: 'ui',
+      pgCode: 'UI_CRASH',
+      userMessage: 'Ocurrió un fallo inesperado en la pantalla. Ya se guardó el reporte para revisión.',
+      technicalMessage: error.message || String(error),
+      context: {
+        componentStack: (errorInfo.componentStack || '').slice(0, 400),
+      },
+    });
+    this.setState({ errorCode: reported.errorCode });
   }
 
   private handleReset = () => {
-    this.setState({ hasError: false, errorMessage: '', isPermissionError: false });
+    this.setState({ hasError: false, errorMessage: '', errorCode: '', isPermissionError: false });
     window.location.reload();
   };
 
@@ -53,9 +66,14 @@ export class ErrorBoundary extends Component<Props, State> {
             <h1 className="text-xl font-bold text-slate-900 mb-2">
               {this.state.isPermissionError ? 'Acceso denegado en almacén' : 'Error en la aplicación'}
             </h1>
-            <p className="text-sm text-slate-600 leading-relaxed mb-6">
+            <p className="text-sm text-slate-600 leading-relaxed mb-4">
               {this.state.errorMessage}
             </p>
+            {this.state.errorCode && (
+              <p className="inline-flex items-center px-3 py-1 rounded-lg bg-slate-100 text-slate-800 font-mono text-xs font-bold mb-6">
+                Código: {this.state.errorCode}
+              </p>
+            )}
             <button
               type="button"
               onClick={this.handleReset}

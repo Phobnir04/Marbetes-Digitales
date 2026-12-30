@@ -18,6 +18,7 @@ import { Checkbox } from './ui/Primitives';
 interface PickerScanHomeProps {
   user: UserProfile;
   hideScannerButton?: boolean;
+  scannerArmed?: boolean;
   onOpenScanner: () => void;
   onSearchProducts: (query: string) => Promise<PickerProductSearchResult[]>;
 }
@@ -25,6 +26,7 @@ interface PickerScanHomeProps {
 export function PickerScanHome({
   user,
   hideScannerButton = false,
+  scannerArmed = false,
   onOpenScanner,
   onSearchProducts,
 }: PickerScanHomeProps) {
@@ -164,10 +166,15 @@ export function PickerScanHome({
                 type="button"
                 whileTap={{ scale: 0.96 }}
                 onClick={onOpenScanner}
-                className="w-full sm:w-auto min-h-[48px] px-6 py-2.5 rounded-2xl bg-blue-600 hover:bg-blue-500 text-white text-sm sm:text-base font-bold flex items-center justify-center gap-2 shadow-lg shadow-blue-950/40 transition-colors cursor-pointer"
+                aria-pressed={scannerArmed}
+                className={`w-full sm:w-auto min-h-[48px] px-6 py-2.5 rounded-2xl text-white text-sm sm:text-base font-bold flex items-center justify-center gap-2 shadow-lg transition-colors cursor-pointer ${
+                  scannerArmed
+                    ? 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-950/40 ring-2 ring-emerald-300/60'
+                    : 'bg-blue-600 hover:bg-blue-500 shadow-blue-950/40'
+                }`}
               >
-                <ScanLine className="w-5 h-5" />
-                <span>Escanear QR</span>
+                <ScanLine className={`w-5 h-5 ${scannerArmed ? 'animate-pulse' : ''}`} />
+                <span>{scannerArmed ? 'Escáner activo' : 'Escanear QR'}</span>
               </motion.button>
             </div>
           )}

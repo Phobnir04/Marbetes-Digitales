@@ -4,6 +4,7 @@ import type { QrFabPosition } from '../types/warehouse';
 
 interface FloatingQrFabProps {
   position: QrFabPosition;
+  armed?: boolean;
   onPositionChange: (next: QrFabPosition) => void;
   onScan: () => void;
 }
@@ -52,6 +53,7 @@ function pixelsToRatio(left: number, top: number): QrFabPosition {
 
 export function FloatingQrFab({
   position,
+  armed = false,
   onPositionChange,
   onScan,
 }: FloatingQrFabProps) {
@@ -176,14 +178,23 @@ export function FloatingQrFab({
       style={{
         transform: `translate3d(${coords.left}px, ${coords.top}px, 0)`,
       }}
-      aria-label="Escanear QR (toca para escanear o arrastra para mover)"
-      title="Escanear QR · Arrastra para mover"
-      className={`fixed left-0 top-0 z-40 w-14 h-14 rounded-2xl bg-blue-700 hover:bg-blue-800 text-white shadow-xl shadow-blue-950/30 border border-blue-500/40 flex flex-col items-center justify-center gap-0.5 touch-none select-none cursor-grab active:cursor-grabbing transition-transform duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
-        isDragging ? 'scale-110 ring-4 ring-blue-500/30' : ''
-      }`}
+      aria-label={
+        armed
+          ? 'Escáner QR activo (toca para desactivar)'
+          : 'Activar escáner QR (toca para escanear o arrastra para mover)'
+      }
+      aria-pressed={armed}
+      title={armed ? 'Escáner activo · Toca para cancelar' : 'Activar escáner QR · Arrastra para mover'}
+      className={`fixed left-0 top-0 z-40 w-14 h-14 rounded-2xl text-white shadow-xl border flex flex-col items-center justify-center gap-0.5 touch-none select-none cursor-grab active:cursor-grabbing transition-all duration-150 focus:outline-none focus-visible:ring-2 ${
+        armed
+          ? 'bg-emerald-600 hover:bg-emerald-700 border-emerald-300 shadow-emerald-950/35 ring-4 ring-emerald-400/40 focus-visible:ring-emerald-300'
+          : 'bg-blue-700 hover:bg-blue-800 border-blue-500/40 shadow-blue-950/30 focus-visible:ring-blue-400'
+      } ${isDragging ? 'scale-110 ring-4 ring-blue-500/30' : ''}`}
     >
-      <ScanLine className="w-5 h-5" />
-      <span className="text-[10px] font-bold tracking-tight leading-none">QR</span>
+      <ScanLine className={`w-5 h-5 ${armed ? 'animate-pulse' : ''}`} />
+      <span className="text-[10px] font-bold tracking-tight leading-none">
+        {armed ? 'ON' : 'QR'}
+      </span>
     </button>
   );
 }

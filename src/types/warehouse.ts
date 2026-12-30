@@ -417,3 +417,27 @@ export interface SkuCatalogUpsertResult {
   updated: number;
 }
 
+export type AppErrorLogSource = 'rpc' | 'ui' | 'window' | 'action';
+export type AppErrorLogStatus = 'pending' | 'resolved';
+
+export interface AppErrorLogEntry {
+  id: string;
+  errorCode: string;
+  pgCode: string;
+  source: AppErrorLogSource;
+  rpcName: string;
+  locatorRef: string;
+  userMessage: string;
+  technicalMessage: string;
+  contextJson: Record<string, unknown>;
+  actorUid: string;
+  actorUsername: string;
+  actorName: string;
+  actorRole: string;
+  runtimeEnv: 'apk' | 'browser';
+  appVersion: string;
+  status: AppErrorLogStatus;
+  resolvedAt: string | null;
+  resolvedBy: string;
+  createdAt: string;
+}

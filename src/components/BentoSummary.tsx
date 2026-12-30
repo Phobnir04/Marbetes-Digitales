@@ -25,6 +25,7 @@ interface BentoSummaryProps {
   responsibleOnly?: boolean;
   responsibleUserName?: string;
   hideScannerButton?: boolean;
+  scannerArmed?: boolean;
   onGoToRack: (presetFilter?: RackStockFilterPreset) => void;
   onOpenMarbete: (locator: Locator) => void;
   onOpenScanner: () => void;
@@ -37,6 +38,7 @@ export function BentoSummary({
   responsibleOnly = false,
   responsibleUserName,
   hideScannerButton = false,
+  scannerArmed = false,
   onGoToRack,
   onOpenMarbete,
   onOpenScanner,
@@ -212,10 +214,15 @@ export function BentoSummary({
                   type="button"
                   whileTap={{ scale: 0.96 }}
                   onClick={onOpenScanner}
-                  className="min-h-[48px] px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold flex items-center gap-2 transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-lg shadow-slate-950/35 hover:shadow-blue-500/25"
+                  aria-pressed={scannerArmed}
+                  className={`min-h-[48px] px-6 py-2.5 rounded-xl text-white text-sm font-semibold flex items-center gap-2 transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-lg ${
+                    scannerArmed
+                      ? 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-950/35 ring-2 ring-emerald-300/60'
+                      : 'bg-blue-600 hover:bg-blue-500 shadow-slate-950/35 hover:shadow-blue-500/25'
+                  }`}
                 >
-                  <ScanLine className="w-4 h-4" />
-                  <span>Escanear QR</span>
+                  <ScanLine className={`w-4 h-4 ${scannerArmed ? 'animate-pulse' : ''}`} />
+                  <span>{scannerArmed ? 'Escáner activo' : 'Escanear QR'}</span>
                 </motion.button>
               )}
             </div>

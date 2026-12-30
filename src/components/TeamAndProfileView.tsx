@@ -27,6 +27,7 @@ import {
   getRoleLabel,
   type RolePermissions,
 } from '../utils/roles';
+import { AdminErrorLogsCard } from './AdminErrorLogsCard';
 import { PWAInstallButton } from './PWAInstallButton';
 import { SupabaseUsageGaugeCard } from './SupabaseUsageGaugeCard';
 import { Badge, EmptyState, Switch } from './ui/Primitives';
@@ -40,6 +41,7 @@ interface TeamAndProfileViewProps {
   onAdminUpdateUser?: (uid: string, input: AdminUpdateUserInput) => Promise<void>;
   onSignOut: () => Promise<void>;
   onFetchUsageMetrics?: () => Promise<SupabaseUsageMetrics>;
+  onNotify?: (type: 'success' | 'error' | 'info', text: string) => void;
 }
 
 export function TeamAndProfileView({
@@ -51,6 +53,7 @@ export function TeamAndProfileView({
   onAdminUpdateUser,
   onSignOut,
   onFetchUsageMetrics,
+  onNotify,
 }: TeamAndProfileViewProps) {
   const defaultRole: AssignableRole = permissions.assignableRoles[0] ?? 'picker';
 
@@ -497,6 +500,9 @@ export function TeamAndProfileView({
             </div>
           )}
         </div>
+      )}
+      {currentUser.role === 'admin' && (
+        <AdminErrorLogsCard onNotify={onNotify} />
       )}
       {currentUser.role === 'admin' && onFetchUsageMetrics && (
         <SupabaseUsageGaugeCard onLoadMetrics={onFetchUsageMetrics} />

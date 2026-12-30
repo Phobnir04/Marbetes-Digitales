@@ -13,6 +13,9 @@ import {
 import {
   RACK_LETTERS,
   type AdminUpdateUserInput,
+  type AppErrorLogEntry,
+  type AppErrorLogSource,
+  type AppErrorLogStatus,
   type AssignResponsibleRangeInput,
   type AssignResponsibleRangeResult,
   type AssignSkuRangeInput,
@@ -126,6 +129,20 @@ function isMissingRelocateHistoryRpcError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   return (
     msg.includes('warehouse_relocate_events_list') ||
+    msg.includes('Could not find the function') ||
+    msg.includes('PGRST202') ||
+    msg.includes('42P01')
+  );
+}
+
+export const ERROR_LOGS_SQL_MISSING_ERROR =
+  'Falta ejecutar el archivo sql/error_logs.sql en Supabase para habilitar el buzón de errores.';
+
+function isMissingErrorLogsRpcError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes('warehouse_error_logs_') ||
+    msg.includes('warehouse_error_logs') ||
     msg.includes('Could not find the function') ||
     msg.includes('PGRST202') ||
     msg.includes('42P01')
@@ -2235,6 +2252,111 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
     } catch (err) {
       if (isMissingSkuCatalogRpcError(err)) {
         throw new Error(SKU_CATALOG_SQL_MISSING_ERROR);
+      }
+      throw err;
+    }
+  }
+
+  async fetchErrorLogs(
+    status: AppErrorLogStatus | 'all' = 'all',
+    limit = 100
+  ): Promise<AppErrorLogEntry[]> {
+    const { token } = await requireAuthorizedAuth(
+      (r) => r === 'admin',
+      'Solo el administrador puede consultar el registro de errores.'
+    );
+    const safeLimit = Math.max(1, Math.min(300, Math.trunc(limit) || 100));
+
+    let raw: unknown[];
+    try {
+      raw = await callSupabaseRpc<unknown[]>('warehouse_error_logs_list', {
+        p_token: token,
+        p_status: status,
+        p_limit: safeLimit,
+      });
+    } catch (err) {
+      if (isMissingErrorLogsRpcError(err)) {
+        throw new Error(ERROR_LOGS_SQL_MISSING_ERROR);
+      }
+      throw err;
+    }
+
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+      .map((row) => {
+        const rawSource = String(row.source ?? 'rpc').trim();
+        const source: AppErrorLogSource =
+          rawSource === 'ui' || rawSource === 'window' || rawSource === 'action'
+            ? rawSource
+            : 'rpc';
+        const rawStatus = String(row.status ?? 'pending').trim();
+        const entryStatus: AppErrorLogStatus = rawStatus === 'resolved' ? 'resolved' : 'pending';
+        const rawEnv = String(row.runtime_env ?? row.runtimeEnv ?? 'browser').trim();
+        const runtimeEnv: 'apk' | 'browser' = rawEnv === 'apk' ? 'apk' : 'browser';
+        const rawCtx = row.context_json ?? row.contextJson;
+        const contextJson =
+          rawCtx && typeof rawCtx === 'object' && !Array.isArray(rawCtx)
+            ? (rawCtx as Record<string, unknown>)
+            : {};
+
+        return {
+          id: String(row.id ?? ''),
+          errorCode: String(row.error_code ?? row.errorCode ?? 'ERR-0000'),
+          pgCode: String(row.pg_code ?? row.pgCode ?? ''),
+          source,
+          rpcName: String(row.rpc_name ?? row.rpcName ?? ''),
+          locatorRef: String(row.locator_ref ?? row.locatorRef ?? ''),
+          userMessage: String(row.user_message ?? row.userMessage ?? ''),
+          technicalMessage: String(row.technical_message ?? row.technicalMessage ?? ''),
+          contextJson,
+          actorUid: String(row.actor_uid ?? row.actorUid ?? ''),
+          actorUsername: String(row.actor_username ?? row.actorUsername ?? ''),
+          actorName: String(row.actor_name ?? row.actorName ?? 'Sin sesión'),
+          actorRole: String(row.actor_role ?? row.actorRole ?? ''),
+          runtimeEnv,
+          appVersion: String(row.app_version ?? row.appVersion ?? 'v1.7'),
+          status: entryStatus,
+          resolvedAt: (row.resolved_at ?? row.resolvedAt ?? null) as string | null,
+          resolvedBy: String(row.resolved_by ?? row.resolvedBy ?? ''),
+          createdAt: String(row.created_at ?? row.createdAt ?? new Date().toISOString()),
+        };
+      });
+  }
+
+  async resolveErrorLog(id: string, resolved: boolean): Promise<void> {
+    const { token } = await requireAuthorizedAuth(
+      (r) => r === 'admin',
+      'Solo el administrador puede actualizar el estado de errores.'
+    );
+    try {
+      await callSupabaseRpc<unknown>('warehouse_error_logs_resolve', {
+        p_token: token,
+        p_id: id,
+        p_resolved: resolved,
+      });
+    } catch (err) {
+      if (isMissingErrorLogsRpcError(err)) {
+        throw new Error(ERROR_LOGS_SQL_MISSING_ERROR);
+      }
+      throw err;
+    }
+  }
+
+  async clearResolvedErrorLogs(): Promise<number> {
+    const { token } = await requireAuthorizedAuth(
+      (r) => r === 'admin',
+      'Solo el administrador puede limpiar errores resueltos.'
+    );
+    try {
+      const raw = await callSupabaseRpc<{ deletedCount?: unknown }>(
+        'warehouse_error_logs_clear_resolved',
+        { p_token: token }
+      );
+      return Number(raw?.deletedCount ?? 0);
+    } catch (err) {
+      if (isMissingErrorLogsRpcError(err)) {
+        throw new Error(ERROR_LOGS_SQL_MISSING_ERROR);
       }
       throw err;
     }

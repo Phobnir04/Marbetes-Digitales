@@ -1,5 +1,7 @@
 import type {
   AdminUpdateUserInput,
+  AppErrorLogEntry,
+  AppErrorLogStatus,
   AssignResponsibleRangeInput,
   AssignResponsibleRangeResult,
   AssignSkuRangeInput,
@@ -150,4 +152,13 @@ export interface IWarehouseRepository {
   deleteSkuCatalogEntry(sku: string): Promise<void>;
 
   clearSkuCatalog(): Promise<void>;
+
+  fetchErrorLogs(
+    status?: AppErrorLogStatus | 'all',
+    limit?: number
+  ): Promise<AppErrorLogEntry[]>;
+
+  resolveErrorLog(id: string, resolved: boolean): Promise<void>;
+
+  clearResolvedErrorLogs(): Promise<number>;
 }

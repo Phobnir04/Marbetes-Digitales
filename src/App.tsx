@@ -86,6 +86,7 @@ import { TeamAndProfileView } from './components/TeamAndProfileView';
 import { AmbientWarehouseBackdrop } from './components/ui/AmbientWarehouseBackdrop';
 import { Popover } from './components/ui/Primitives';
 import { setSkuCatalogCache } from './utils/skuDescriptionCatalog';
+import { flushPendingErrorLogs } from './utils/errorReporter';
 
 const DEFAULT_QR_FAB_POSITION: QrFabPosition = { x: 1, y: 0.72 };
 
@@ -301,6 +302,7 @@ function WarehouseWorkspace() {
   useEffect(() => {
     if (!userProfile?.uid) return;
     let cancelled = false;
+    void flushPendingErrorLogs();
     void warehouseRepository
       .fetchSkuCatalog()
       .then((entries) => {
@@ -1582,8 +1584,7 @@ function WarehouseWorkspace() {
   }
 
   const hasBlockingOverlay = Boolean(
-    scannerOpen ||
-      formOpen ||
+    formOpen ||
       rangeModalOpen ||
       csvImportOpen ||
       skuCatalogOpen ||
@@ -1611,7 +1612,8 @@ function WarehouseWorkspace() {
               setAuthError(null);
               setShowLoginForMarbete(true);
             }}
-            onOpenScanner={userProfile ? () => setScannerOpen(true) : undefined}
+            onOpenScanner={userProfile ? () => setScannerOpen((v) => !v) : undefined}
+            scannerArmed={scannerOpen}
             hideScannerButton={isApkMode}
             isApkMode={isApkMode}
             onEditLocator={permissions?.canEditLocators ? handleOpenEdit : undefined}
@@ -1657,6 +1659,7 @@ function WarehouseWorkspace() {
           open={scannerOpen}
           onClose={() => setScannerOpen(false)}
           onDetected={handleScanLocatorRef}
+          onNotify={pushSnackbar}
         />
 
         <LocatorSwitchModal
@@ -1808,11 +1811,16 @@ function WarehouseWorkspace() {
               {!isApkMode && (
                 <button
                   type="button"
-                  onClick={() => setScannerOpen(true)}
-                  className="min-h-[44px] px-3.5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                  onClick={() => setScannerOpen((v) => !v)}
+                  aria-pressed={scannerOpen}
+                  className={`min-h-[44px] px-3.5 py-2 rounded-xl text-white text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    scannerOpen
+                      ? 'bg-emerald-600 hover:bg-emerald-700 ring-2 ring-emerald-300/60'
+                      : 'bg-blue-700 hover:bg-blue-800'
+                  }`}
                 >
-                  <ScanLine className="w-4 h-4" />
-                  <span>Escanear QR</span>
+                  <ScanLine className={`w-4 h-4 ${scannerOpen ? 'animate-pulse' : ''}`} />
+                  <span>{scannerOpen ? 'Escáner activo' : 'Escanear QR'}</span>
                 </button>
               )}
 
@@ -1872,11 +1880,16 @@ function WarehouseWorkspace() {
           {!isApkMode && (
             <button
               type="button"
-              onClick={() => setScannerOpen(true)}
-              className="min-h-[44px] px-3.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer shadow-sm shadow-blue-900/20"
+              onClick={() => setScannerOpen((v) => !v)}
+              aria-pressed={scannerOpen}
+              className={`min-h-[44px] px-3.5 rounded-xl text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer shadow-sm transition-colors ${
+                scannerOpen
+                  ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-900/25 ring-2 ring-emerald-300/60'
+                  : 'bg-blue-700 hover:bg-blue-800 shadow-blue-900/20'
+              }`}
             >
-              <ScanLine className="w-4 h-4" />
-              <span>Escanear QR</span>
+              <ScanLine className={`w-4 h-4 ${scannerOpen ? 'animate-pulse' : ''}`} />
+              <span>{scannerOpen ? 'Activo' : 'Escanear QR'}</span>
             </button>
           )}
         </header>
@@ -1893,7 +1906,8 @@ function WarehouseWorkspace() {
                 <PickerScanHome
                   user={userProfile}
                   hideScannerButton={isApkMode}
-                  onOpenScanner={() => setScannerOpen(true)}
+                  scannerArmed={scannerOpen}
+                  onOpenScanner={() => setScannerOpen((v) => !v)}
                   onSearchProducts={(q) => warehouseRepository.searchProductsForPicker(q)}
                 />
               )}
@@ -1906,12 +1920,13 @@ function WarehouseWorkspace() {
                   responsibleOnly={isApkMode}
                   responsibleUserName={userProfile.displayName}
                   hideScannerButton={isApkMode}
+                  scannerArmed={scannerOpen}
                   onGoToRack={(preset) => {
                     setRackPresetFilter(preset ?? 'todos');
                     setActiveTab('rack');
                   }}
                   onOpenMarbete={handleOpenMarbete}
-                  onOpenScanner={() => setScannerOpen(true)}
+                  onOpenScanner={() => setScannerOpen((v) => !v)}
                 />
               )}
 
@@ -1983,6 +1998,7 @@ function WarehouseWorkspace() {
                       ? () => warehouseRepository.fetchSupabaseUsageMetrics()
                       : undefined
                   }
+                  onNotify={pushSnackbar}
                 />
               )}
             </motion.div>
@@ -1993,8 +2009,9 @@ function WarehouseWorkspace() {
         {isApkMode && !hasBlockingOverlay && (
           <FloatingQrFab
             position={qrFabPosition}
+            armed={scannerOpen}
             onPositionChange={handleQrFabPositionChange}
-            onScan={() => setScannerOpen(true)}
+            onScan={() => setScannerOpen((v) => !v)}
           />
         )}
 
@@ -2123,6 +2140,7 @@ function WarehouseWorkspace() {
         open={scannerOpen}
         onClose={() => setScannerOpen(false)}
         onDetected={handleScanLocatorRef}
+        onNotify={pushSnackbar}
       />
 
       <BatchQrPrintSheet
