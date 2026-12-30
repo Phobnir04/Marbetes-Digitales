@@ -2315,7 +2315,7 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
           actorName: String(row.actor_name ?? row.actorName ?? 'Sin sesión'),
           actorRole: String(row.actor_role ?? row.actorRole ?? ''),
           runtimeEnv,
-          appVersion: String(row.app_version ?? row.appVersion ?? 'v1.7'),
+          appVersion: String(row.app_version ?? row.appVersion ?? 'v1.8'),
           status: entryStatus,
           resolvedAt: (row.resolved_at ?? row.resolvedAt ?? null) as string | null,
           resolvedBy: String(row.resolved_by ?? row.resolvedBy ?? ''),

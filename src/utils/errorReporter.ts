@@ -3,7 +3,7 @@ import { getRuntimeEnv } from './apkEnvironment';
 import { getStoredSessionToken } from '../lib/sessionStore';
 import type { AppErrorLogSource } from '../types/warehouse';
 
-export const APP_VERSION = 'v1.7';
+export const APP_VERSION = 'v1.8';
 
 const SUPABASE_BASE_URL = supabaseConfig.url.replace(/\/+$/, '');
 const SUPABASE_ANON_KEY = supabaseConfig.anonKey;

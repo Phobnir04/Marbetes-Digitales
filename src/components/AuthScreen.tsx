@@ -203,7 +203,7 @@ export function AuthScreen({
             </p>
             <div className="pt-4 border-t border-white/15 flex items-center justify-between gap-4 text-xs text-slate-300/90 font-mono tabular-nums">
               <span>648 ubicaciones · Racks A–L</span>
-              <span>Versión v1.7</span>
+              <span>Versión v1.8</span>
             </div>
           </div>
         </motion.aside>
@@ -472,7 +472,7 @@ export function AuthScreen({
             <div className="flex items-center justify-between gap-3 text-xs text-slate-400">
               <span>Marbete Digital Picking</span>
               <span className="font-mono font-medium text-slate-500 tabular-nums">
-                Versión v1.7
+                Versión v1.8
               </span>
             </div>
 
