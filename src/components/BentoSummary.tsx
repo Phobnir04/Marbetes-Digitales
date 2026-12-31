@@ -10,9 +10,29 @@ import {
   ScanLine,
 } from 'lucide-react';
 import heroBannerImg from '../assets/images/warehouse_hero_banner_1798556535732.jpg';
-import type { Locator, WarehouseSummaryData } from '../types/warehouse';
+import type {
+  Locator,
+  RackLetter,
+  WarehouseActivityEvent,
+  WarehouseSummaryData,
+} from '../types/warehouse';
+import {
+  formatAbsoluteActivityTime,
+  formatRelativeActivityTime,
+  getActivityEventMeta,
+} from '../utils/activityEvents';
 import { formatCaducidadDisplay, getExpirationStatus } from '../utils/expiration';
-import { isLocatorEmpty } from '../utils/validation';
+import {
+  ID_REGEX,
+  isLocatorEmpty,
+  isValidRackLetter,
+  normalizeUbicacion,
+  UBICACION_REGEX,
+} from '../utils/validation';
+import {
+  ActivityEventIcon,
+  activityIconContainerClass,
+} from './NotificationsCenterPopover';
 import { InventoryHealthPieChart, StockByZoneBarChart } from './ui/Charts';
 import { Badge, EmptyState } from './ui/Primitives';
 
@@ -21,6 +41,9 @@ export type RackStockFilterPreset = 'todos' | 'con_saldo' | 'por_vencer' | 'agot
 interface BentoSummaryProps {
   locators: Locator[];
   summaryData?: WarehouseSummaryData | null;
+  recentEvents?: WarehouseActivityEvent[];
+  recentEventsLoading?: boolean;
+  recentEventsSqlMissing?: boolean;
   loading: boolean;
   responsibleOnly?: boolean;
   responsibleUserName?: string;
@@ -28,12 +51,17 @@ interface BentoSummaryProps {
   scannerArmed?: boolean;
   onGoToRack: (presetFilter?: RackStockFilterPreset) => void;
   onOpenMarbete: (locator: Locator) => void;
+  onOpenLocation?: (ubicacion: string) => void;
+  onOpenRack?: (rack: RackLetter) => void;
   onOpenScanner: () => void;
 }
 
 export function BentoSummary({
   locators,
   summaryData,
+  recentEvents = [],
+  recentEventsLoading = false,
+  recentEventsSqlMissing = false,
   loading,
   responsibleOnly = false,
   responsibleUserName,
@@ -41,6 +69,8 @@ export function BentoSummary({
   scannerArmed = false,
   onGoToRack,
   onOpenMarbete,
+  onOpenLocation,
+  onOpenRack,
   onOpenScanner,
 }: BentoSummaryProps) {
   const [heroImageFailed, setHeroImageFailed] = useState(false);
@@ -365,15 +395,169 @@ export function BentoSummary({
           transition={{ duration: 0.25, delay: 0.2, ease: [0.16, 1, 0.3, 1] }}
           className="md:col-span-12 glass-panel rounded-3xl p-6"
         >
-          <h2 className="type-h2 text-slate-900 mb-4">
-            Últimos actualizados
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div>
+              <h2 className="type-h2 text-slate-900">
+                Últimos actualizados
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {recentEvents.length > 0
+                  ? 'Movimientos recientes con tipo de operación, responsable y hora'
+                  : 'Últimos localizadores modificados en el almacén'}
+              </p>
+            </div>
+            {recentEvents.length > 0 && (
+              <Badge tone="neutral">
+                {recentEvents.length} {recentEvents.length === 1 ? 'evento' : 'eventos'}
+              </Badge>
+            )}
+          </div>
 
-          {loading ? (
+          {recentEventsSqlMissing && (
+            <div
+              role="status"
+              className="mb-4 p-3 rounded-2xl bg-amber-50/90 border border-amber-200/80 text-amber-950 text-xs flex items-start gap-2"
+            >
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <span>
+                Para mostrar explícitamente qué tipo de cambio ocurrió (descuento, traspaso, intercambio o ajuste), ejecuta{' '}
+                <span className="font-mono font-semibold">sql/activity_and_notifications.sql</span> en Supabase.
+              </span>
+            </div>
+          )}
+
+          {loading || (recentEventsLoading && recentEvents.length === 0 && stats.recent.length === 0) ? (
             <div className="space-y-3">
               {[1, 2, 3].map((i) => (
                 <div key={i} className="h-16 rounded-2xl skeleton-shimmer" />
               ))}
+            </div>
+          ) : recentEvents.length > 0 ? (
+            <div className="divide-y divide-slate-100">
+              {recentEvents.map((ev) => {
+                const meta = getActivityEventMeta(ev);
+                const normalizedLoc = ev.ubicacion ? normalizeUbicacion(ev.ubicacion) : '';
+                const isSingleLocation = Boolean(
+                  normalizedLoc &&
+                    (UBICACION_REGEX.test(normalizedLoc) || ID_REGEX.test(ev.ubicacion))
+                );
+                const cleanRack = ev.rack.trim().toUpperCase();
+                const canOpenSingle = Boolean(
+                  !meta.isDeletion && onOpenLocation && isSingleLocation
+                );
+                const canOpenRack = Boolean(
+                  !meta.isDeletion &&
+                    !canOpenSingle &&
+                    onOpenRack &&
+                    isValidRackLetter(cleanRack)
+                );
+                const isClickable = canOpenSingle || canOpenRack;
+                const relativeTime = formatRelativeActivityTime(ev.createdAt);
+                const absoluteTime = formatAbsoluteActivityTime(ev.createdAt);
+
+                const content = (
+                  <>
+                    <div className="flex items-start gap-3 min-w-0 flex-1">
+                      <div
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${activityIconContainerClass(meta.tone)}`}
+                      >
+                        <ActivityEventIcon iconKey={meta.iconKey} className="w-4 h-4" />
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center flex-wrap gap-x-2 gap-y-1">
+                          <Badge tone={meta.tone}>{meta.label}</Badge>
+                          {ev.ubicacion && (
+                            <span className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+                              {ev.ubicacion}
+                            </span>
+                          )}
+                          {!ev.ubicacion && cleanRack && (
+                            <span className="font-mono text-sm font-bold text-slate-900">
+                              Rack {cleanRack}
+                            </span>
+                          )}
+                          {ev.sku && (
+                            <span className="font-mono text-xs font-semibold text-blue-700 break-all">
+                              {ev.sku}
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="text-xs sm:text-sm text-slate-800 font-medium leading-snug break-words mt-1">
+                          {ev.summary}
+                        </p>
+
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 type-meta text-slate-500 mt-1">
+                          {ev.actorName && (
+                            <span>
+                              Realizado por{' '}
+                              <span className="font-semibold text-slate-700">{ev.actorName}</span>
+                            </span>
+                          )}
+                          {ev.responsableFijo && (
+                            <span>
+                              · Resp.{' '}
+                              <span className="font-medium text-slate-600">{ev.responsableFijo}</span>
+                            </span>
+                          )}
+                          {ev.affectedCount > 1 && (
+                            <span className="font-mono tabular-nums">
+                              · {ev.affectedCount} registros
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0 self-center">
+                      <div className="text-right">
+                        {relativeTime && (
+                          <p className="text-xs font-semibold text-slate-700 whitespace-nowrap">
+                            {relativeTime}
+                          </p>
+                        )}
+                        {absoluteTime && (
+                          <p className="font-mono text-[11px] text-slate-400 tabular-nums whitespace-nowrap">
+                            {absoluteTime}
+                          </p>
+                        )}
+                      </div>
+                      {isClickable && (
+                        <ChevronRight className="w-4 h-4 text-slate-300" aria-hidden="true" />
+                      )}
+                    </div>
+                  </>
+                );
+
+                if (isClickable) {
+                  return (
+                    <button
+                      key={ev.id}
+                      type="button"
+                      onClick={() => {
+                        if (canOpenSingle) {
+                          onOpenLocation?.(normalizedLoc || ev.ubicacion);
+                        } else if (canOpenRack && isValidRackLetter(cleanRack)) {
+                          onOpenRack?.(cleanRack);
+                        }
+                      }}
+                      className="w-full py-3.5 first:pt-1 last:pb-1 flex items-start sm:items-center justify-between gap-4 text-left hover:bg-slate-50/70 rounded-xl px-2 -mx-2 transition-colors cursor-pointer"
+                    >
+                      {content}
+                    </button>
+                  );
+                }
+
+                return (
+                  <div
+                    key={ev.id}
+                    className="w-full py-3.5 first:pt-1 last:pb-1 flex items-start sm:items-center justify-between gap-4 text-left"
+                  >
+                    {content}
+                  </div>
+                );
+              })}
             </div>
           ) : stats.recent.length === 0 ? (
             <EmptyState
@@ -396,6 +580,7 @@ export function BentoSummary({
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center flex-wrap gap-x-2.5 gap-y-1">
+                        <Badge tone="neutral">Actualización de localizador</Badge>
                         <span className="font-mono text-base font-bold text-slate-900 tabular-nums">
                           {loc.ubicacion}
                         </span>

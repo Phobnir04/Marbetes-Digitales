@@ -12,7 +12,10 @@ import {
   Users,
 } from 'lucide-react';
 import { subscribeSessionEvents } from './lib/sessionStore';
-import { warehouseRepository } from './repositories/supabaseWarehouseAdapter';
+import {
+  ACTIVITY_NOTIFICATIONS_SQL_MISSING_ERROR,
+  warehouseRepository,
+} from './repositories/supabaseWarehouseAdapter';
 import {
   RACK_LETTERS,
   type ActiveTab,
@@ -37,6 +40,7 @@ import {
   type UpdateUserInput,
   type UserProfile,
   type WarehouseActivityEvent,
+  type WarehouseNotificationItem,
   type WarehouseSummaryData,
 } from './types/warehouse';
 import { exportRackInventoryCsv } from './utils/csvExport';
@@ -74,6 +78,7 @@ import {
   type LocatorSwitchDialogState,
 } from './components/LocatorSwitchModal';
 import { MarbeteDigitalView } from './components/MarbeteDigitalView';
+import { NotificationsCenterPopover } from './components/NotificationsCenterPopover';
 import { PickerScanHome } from './components/PickerScanHome';
 import { QrPreviewSheet } from './components/QrPreviewSheet';
 import { QrScannerSheet } from './components/QrScannerSheet';
@@ -204,6 +209,12 @@ function WarehouseWorkspace() {
   const [hasResponsibilities, setHasResponsibilities] = useState(false);
   const [activityToasts, setActivityToasts] = useState<ActivityToastItem[]>([]);
   const [blockingAlerts, setBlockingAlerts] = useState<WarehouseActivityEvent[]>([]);
+  const [recentEvents, setRecentEvents] = useState<WarehouseActivityEvent[]>([]);
+  const [recentEventsLoading, setRecentEventsLoading] = useState(false);
+  const [recentEventsSqlMissing, setRecentEventsSqlMissing] = useState(false);
+  const [notifications, setNotifications] = useState<WarehouseNotificationItem[]>([]);
+  const [notificationsLoading, setNotificationsLoading] = useState(false);
+  const [notificationsSqlMissing, setNotificationsSqlMissing] = useState(false);
   const [relocatingLocator, setRelocatingLocator] = useState<Locator | null>(null);
   const [marbeteDirtyState, setMarbeteDirtyState] = useState({
     hasUnsavedDiscount: false,
@@ -277,6 +288,44 @@ function WarehouseWorkspace() {
     return message;
   }, []);
 
+  const fetchRecentEventsData = useCallback(async (silent = false) => {
+    const currentUser = userProfileRef.current;
+    if (!currentUser || !getRolePermissions(currentUser.role).canViewAllRacks) return;
+    if (!silent) setRecentEventsLoading(true);
+    try {
+      const rows = await warehouseRepository.fetchRecentActivityEvents(10);
+      setRecentEvents(rows);
+      setRecentEventsSqlMissing(false);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg === ACTIVITY_NOTIFICATIONS_SQL_MISSING_ERROR) {
+        setRecentEvents([]);
+        setRecentEventsSqlMissing(true);
+      }
+    } finally {
+      if (!silent) setRecentEventsLoading(false);
+    }
+  }, []);
+
+  const fetchNotificationsData = useCallback(async (silent = false) => {
+    const currentUser = userProfileRef.current;
+    if (!currentUser) return;
+    if (!silent) setNotificationsLoading(true);
+    try {
+      const rows = await warehouseRepository.fetchNotifications(25);
+      setNotifications(rows);
+      setNotificationsSqlMissing(false);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg === ACTIVITY_NOTIFICATIONS_SQL_MISSING_ERROR) {
+        setNotifications([]);
+        setNotificationsSqlMissing(true);
+      }
+    } finally {
+      if (!silent) setNotificationsLoading(false);
+    }
+  }, []);
+
   const fetchSummaryData = useCallback(
     async (responsibleOnly: boolean, silent = false) => {
       const currentUser = userProfileRef.current;
@@ -286,6 +335,7 @@ function WarehouseWorkspace() {
         const nextSummary = await warehouseRepository.fetchSummary(responsibleOnly);
         setSummaryData(nextSummary);
         summaryStaleRef.current = false;
+        void fetchRecentEventsData(silent);
       } catch (err) {
         if (!silent) {
           pushSnackbar('error', formatErrorMessage(err, 'Error al cargar resumen.'));
@@ -294,8 +344,58 @@ function WarehouseWorkspace() {
         if (!silent) setSummaryLoading(false);
       }
     },
-    [pushSnackbar, formatErrorMessage]
+    [pushSnackbar, formatErrorMessage, fetchRecentEventsData]
   );
+
+  const enqueueBlockingAlert = useCallback(
+    (user: UserProfile, ev: WarehouseActivityEvent) => {
+      if (ev.actorUid && ev.actorUid === user.uid) return;
+      const perms = getRolePermissions(user.role);
+      const isPersonal = isUserResponsibleForLocator(user, {
+        responsableFijo: ev.responsableFijo,
+      });
+      if (!perms.canViewAllRacks && !isPersonal) return;
+
+      const acked = readAckRelocateAlertIds(user.uid);
+      if (acked.has(ev.id)) return;
+
+      setBlockingAlerts((prev) => {
+        if (prev.some((item) => item.id === ev.id)) return prev;
+        return [...prev, ev];
+      });
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate([120, 60, 120]);
+      }
+    },
+    []
+  );
+
+  const refreshPendingAlerts = useCallback(async () => {
+    const currentUser = userProfileRef.current;
+    if (!currentUser) return;
+    try {
+      const pending = await warehouseRepository.fetchPendingRelocateAlerts();
+      const latest = userProfileRef.current;
+      if (!latest || latest.uid !== currentUser.uid) return;
+      for (const ev of pending) {
+        enqueueBlockingAlert(latest, ev);
+      }
+    } catch {
+      // Silencioso en sondeo en segundo plano
+    }
+  }, [enqueueBlockingAlert]);
+
+  const handleMarkNotificationRead = useCallback((eventId: string) => {
+    setNotifications((prev) =>
+      prev.map((item) => (item.id === eventId ? { ...item, isRead: true } : item))
+    );
+    void warehouseRepository.markNotificationsRead([eventId]).catch(() => undefined);
+  }, []);
+
+  const handleMarkAllNotificationsRead = useCallback(() => {
+    setNotifications((prev) => prev.map((item) => ({ ...item, isRead: true })));
+    void warehouseRepository.markNotificationsRead().catch(() => undefined);
+  }, []);
 
   // Sincroniza una vez por sesión el catálogo central SKU -> Descripción desde Supabase
   // para que todas las PC y handhelds tengan la misma plantilla en caché local instantánea.
@@ -417,29 +517,6 @@ function WarehouseWorkspace() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  const enqueueBlockingAlert = useCallback(
-    (user: UserProfile, ev: WarehouseActivityEvent) => {
-      if (ev.actorUid && ev.actorUid === user.uid) return;
-      const perms = getRolePermissions(user.role);
-      const isPersonal = isUserResponsibleForLocator(user, {
-        responsableFijo: ev.responsableFijo,
-      });
-      if (!perms.canViewAllRacks && !isPersonal) return;
-
-      const acked = readAckRelocateAlertIds(user.uid);
-      if (acked.has(ev.id)) return;
-
-      setBlockingAlerts((prev) => {
-        if (prev.some((item) => item.id === ev.id)) return prev;
-        return [...prev, ev];
-      });
-      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-        navigator.vibrate([120, 60, 120]);
-      }
-    },
-    []
-  );
-
   const loadWorkspaceData = useCallback(
     async (user: UserProfile) => {
       const userPerms = getRolePermissions(user.role);
@@ -453,6 +530,10 @@ function WarehouseWorkspace() {
       summaryStaleRef.current = false;
       missedRackDeltaWhileHiddenRef.current = false;
       setBlockingAlerts([]);
+      setRecentEvents([]);
+      setRecentEventsSqlMissing(false);
+      setNotifications([]);
+      setNotificationsSqlMissing(false);
       setRelocatingLocator(null);
 
       void warehouseRepository
@@ -466,6 +547,8 @@ function WarehouseWorkspace() {
         })
         .catch(() => undefined);
 
+      void fetchNotificationsData(false);
+
       if (!userPerms.canViewAllRacks) {
         setTeamUsers([]);
         setActiveTab('escanear');
@@ -475,6 +558,7 @@ function WarehouseWorkspace() {
       setSelectedRack('A');
       setActiveTab('resumen');
       setSummaryLoading(true);
+      void fetchRecentEventsData(false);
       try {
         const [summary, users] = await Promise.all([
           warehouseRepository.fetchSummary(isApkMode),
@@ -488,7 +572,14 @@ function WarehouseWorkspace() {
         setSummaryLoading(false);
       }
     },
-    [isApkMode, pushSnackbar, formatErrorMessage, enqueueBlockingAlert]
+    [
+      isApkMode,
+      pushSnackbar,
+      formatErrorMessage,
+      enqueueBlockingAlert,
+      fetchNotificationsData,
+      fetchRecentEventsData,
+    ]
   );
 
   useEffect(() => {
@@ -715,9 +806,35 @@ function WarehouseWorkspace() {
     const unsubscribe = warehouseRepository.subscribeActivityEvents((ev) => {
       const currentUser = userProfileRef.current;
       if (!currentUser) return;
-      if (ev.actorUid && ev.actorUid === currentUser.uid) return;
 
       summaryStaleRef.current = true;
+
+      // Actualizar "Últimos actualizados" inmediatamente aunque el cambio sea propio
+      if (permissions.canViewAllRacks) {
+        setRecentEvents((prev) => {
+          if (prev.some((item) => item.id === ev.id)) return prev;
+          return [ev, ...prev].slice(0, 10);
+        });
+      }
+
+      if (ev.actorUid && ev.actorUid === currentUser.uid) return;
+
+      const isPersonal = isUserResponsibleForLocator(currentUser, {
+        responsableFijo: ev.responsableFijo,
+      });
+
+      if (permissions.canViewAllRacks || isPersonal) {
+        setNotifications((prev) => {
+          if (prev.some((item) => item.id === ev.id)) return prev;
+          const nextItem: WarehouseNotificationItem = {
+            ...ev,
+            isRead: false,
+            isAcknowledged: false,
+            isPersonal,
+          };
+          return [nextItem, ...prev].slice(0, 25);
+        });
+      }
 
       if (ev.eventType === 'relocate_alert') {
         enqueueBlockingAlert(currentUser, ev);
@@ -733,10 +850,6 @@ function WarehouseWorkspace() {
         return;
       }
 
-      const isPersonal = isUserResponsibleForLocator(currentUser, {
-        responsableFijo: ev.responsableFijo,
-      });
-
       if (!permissions.canViewAllRacks && !isPersonal) {
         return;
       }
@@ -748,6 +861,31 @@ function WarehouseWorkspace() {
       unsubscribe();
     };
   }, [userProfile, permissions, hasResponsibilities, pushActivityToast, enqueueBlockingAlert]);
+
+  // Sondeo ligero cada 60 s mientras la app está visible como respaldo si Realtime
+  // se desconecta en la handheld (reduce tráfico en Supabase sin perder entrega al volver a la app).
+  useEffect(() => {
+    if (!userProfile || !permissions) return;
+
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      void fetchNotificationsData(true);
+      void refreshPendingAlerts();
+      if (permissions.canViewAllRacks && visibleTab === 'resumen' && !activeMarbeteId) {
+        void fetchRecentEventsData(true);
+      }
+    }, 60000);
+
+    return () => window.clearInterval(timer);
+  }, [
+    userProfile,
+    permissions,
+    visibleTab,
+    activeMarbeteId,
+    fetchNotificationsData,
+    refreshPendingAlerts,
+    fetchRecentEventsData,
+  ]);
 
   // Refrescar resumen ligero (~1.5 KB) al volver a la pestaña Resumen si hubo cambios mientras estaba pausado
   useEffect(() => {
@@ -768,6 +906,8 @@ function WarehouseWorkspace() {
 
     const handleVisibilityResync = () => {
       if (document.visibilityState !== 'visible') return;
+      void fetchNotificationsData(true);
+      void refreshPendingAlerts();
       if (
         visibleTab === 'resumen' &&
         permissions.canViewAllRacks &&
@@ -797,6 +937,8 @@ function WarehouseWorkspace() {
     selectedRack,
     isApkMode,
     fetchSummaryData,
+    fetchNotificationsData,
+    refreshPendingAlerts,
     ensureRackLoaded,
   ]);
 
@@ -1520,7 +1662,9 @@ function WarehouseWorkspace() {
       } else if (result.alertTriggered) {
         pushSnackbar(
           'info',
-          `Producto movido a ${result.destUbicacion}. Se envió alerta al responsable y usuarios especiales.`
+          notificationsSqlMissing
+            ? `Producto movido a ${result.destUbicacion}. El movimiento quedó registrado, pero falta ejecutar sql/activity_and_notifications.sql en Supabase para entregar la alerta a los usuarios designados.`
+            : `Producto movido a ${result.destUbicacion}. La alerta obligatoria se envió a la bandeja de notificaciones del responsable y usuarios especiales.`
         );
       } else {
         pushSnackbar(
@@ -1528,8 +1672,9 @@ function WarehouseWorkspace() {
           `${result.movedLocator.sku} movido de ${result.originUbicacion} a ${result.destUbicacion}.`
         );
       }
+      void fetchRecentEventsData(true);
     },
-    [ensureRackLoaded, pushSnackbar]
+    [ensureRackLoaded, pushSnackbar, notificationsSqlMissing, fetchRecentEventsData]
   );
 
   const handleAcknowledgeBlockingAlert = useCallback(
@@ -1540,6 +1685,13 @@ function WarehouseWorkspace() {
         void warehouseRepository.acknowledgeRelocateAlert(eventId).catch(() => undefined);
       }
       setBlockingAlerts((prev) => prev.filter((item) => item.id !== eventId));
+      setNotifications((prev) =>
+        prev.map((item) =>
+          item.id === eventId
+            ? { ...item, isRead: true, isAcknowledged: true }
+            : item
+        )
+      );
       if (openUbicacion) {
         handleScanLocatorRef(openUbicacion);
       }
@@ -1808,6 +1960,20 @@ function WarehouseWorkspace() {
             </nav>
 
             <div className="flex items-center gap-2.5 shrink-0">
+              <NotificationsCenterPopover
+                notifications={notifications}
+                loading={notificationsLoading}
+                sqlMissing={notificationsSqlMissing}
+                onRefresh={() => {
+                  void fetchNotificationsData(false);
+                  void refreshPendingAlerts();
+                }}
+                onMarkAllRead={handleMarkAllNotificationsRead}
+                onMarkRead={handleMarkNotificationRead}
+                onOpenLocation={handleScanLocatorRef}
+                onOpenRack={permissions.canViewRack ? handleOpenRackFromNotification : undefined}
+              />
+
               {!isApkMode && (
                 <button
                   type="button"
@@ -1877,21 +2043,37 @@ function WarehouseWorkspace() {
             </div>
           </div>
 
-          {!isApkMode && (
-            <button
-              type="button"
-              onClick={() => setScannerOpen((v) => !v)}
-              aria-pressed={scannerOpen}
-              className={`min-h-[44px] px-3.5 rounded-xl text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer shadow-sm transition-colors ${
-                scannerOpen
-                  ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-900/25 ring-2 ring-emerald-300/60'
-                  : 'bg-blue-700 hover:bg-blue-800 shadow-blue-900/20'
-              }`}
-            >
-              <ScanLine className={`w-4 h-4 ${scannerOpen ? 'animate-pulse' : ''}`} />
-              <span>{scannerOpen ? 'Activo' : 'Escanear QR'}</span>
-            </button>
-          )}
+          <div className="flex items-center gap-2 shrink-0">
+            <NotificationsCenterPopover
+              notifications={notifications}
+              loading={notificationsLoading}
+              sqlMissing={notificationsSqlMissing}
+              onRefresh={() => {
+                void fetchNotificationsData(false);
+                void refreshPendingAlerts();
+              }}
+              onMarkAllRead={handleMarkAllNotificationsRead}
+              onMarkRead={handleMarkNotificationRead}
+              onOpenLocation={handleScanLocatorRef}
+              onOpenRack={permissions.canViewRack ? handleOpenRackFromNotification : undefined}
+            />
+
+            {!isApkMode && (
+              <button
+                type="button"
+                onClick={() => setScannerOpen((v) => !v)}
+                aria-pressed={scannerOpen}
+                className={`min-h-[44px] px-3.5 rounded-xl text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer shadow-sm transition-colors ${
+                  scannerOpen
+                    ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-900/25 ring-2 ring-emerald-300/60'
+                    : 'bg-blue-700 hover:bg-blue-800 shadow-blue-900/20'
+                }`}
+              >
+                <ScanLine className={`w-4 h-4 ${scannerOpen ? 'animate-pulse' : ''}`} />
+                <span>{scannerOpen ? 'Activo' : 'Escanear QR'}</span>
+              </button>
+            )}
+          </div>
         </header>
 
         <main className="relative z-10 flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 md:pt-8">
@@ -1916,6 +2098,9 @@ function WarehouseWorkspace() {
                 <BentoSummary
                   locators={locators}
                   summaryData={summaryData}
+                  recentEvents={recentEvents}
+                  recentEventsLoading={recentEventsLoading}
+                  recentEventsSqlMissing={recentEventsSqlMissing}
                   loading={summaryLoading}
                   responsibleOnly={isApkMode}
                   responsibleUserName={userProfile.displayName}
@@ -1926,6 +2111,8 @@ function WarehouseWorkspace() {
                     setActiveTab('rack');
                   }}
                   onOpenMarbete={handleOpenMarbete}
+                  onOpenLocation={handleScanLocatorRef}
+                  onOpenRack={permissions.canViewRack ? handleOpenRackFromNotification : undefined}
                   onOpenScanner={() => setScannerOpen((v) => !v)}
                 />
               )}

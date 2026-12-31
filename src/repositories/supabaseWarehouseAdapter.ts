@@ -54,6 +54,7 @@ import {
   type UserProfile,
   type UserRole,
   type WarehouseActivityEvent,
+  type WarehouseNotificationItem,
   type WarehouseSummaryData,
   type ZeroStockActionInput,
   type ZeroStockActionResult,
@@ -124,6 +125,22 @@ function isMissingSkuCatalogRpcError(err: unknown): boolean {
 
 export const RELOCATE_HISTORY_SQL_MISSING_ERROR =
   'Falta ejecutar el archivo sql/relocate_history.sql en Supabase para ver el historial de reubicaciones.';
+
+export const ACTIVITY_NOTIFICATIONS_SQL_MISSING_ERROR =
+  'Falta ejecutar el archivo sql/activity_and_notifications.sql en Supabase para activar el detalle de cambios y las notificaciones entre usuarios.';
+
+function isMissingActivityNotificationsRpcError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes('warehouse_activity_events_recent') ||
+    msg.includes('warehouse_notifications_') ||
+    msg.includes('warehouse_activity_notification_reads') ||
+    msg.includes('warehouse_relocate_alerts_') ||
+    msg.includes('Could not find the function') ||
+    msg.includes('PGRST202') ||
+    msg.includes('42P01')
+  );
+}
 
 function isMissingRelocateHistoryRpcError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
@@ -1904,13 +1921,81 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
         p_event_id: cleanId,
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (
-        msg.includes('Could not find the function') ||
-        msg.includes('PGRST202') ||
-        msg.includes('Falta ejecutar el código SQL')
-      ) {
+      if (isMissingActivityNotificationsRpcError(err)) {
         return;
+      }
+      throw err;
+    }
+  }
+
+  async fetchRecentActivityEvents(limit = 10): Promise<WarehouseActivityEvent[]> {
+    const { token } = await requireSessionAuth();
+    const safeLimit = Math.max(1, Math.min(60, Math.trunc(limit) || 10));
+
+    let raw: unknown[];
+    try {
+      raw = await callSupabaseRpc<unknown[]>('warehouse_activity_events_recent', {
+        p_token: token,
+        p_limit: safeLimit,
+      });
+    } catch (err) {
+      if (isMissingActivityNotificationsRpcError(err)) {
+        throw new Error(ACTIVITY_NOTIFICATIONS_SQL_MISSING_ERROR);
+      }
+      throw err;
+    }
+
+    const rows = Array.isArray(raw) ? raw : [];
+    return rows
+      .map((row) => mapSupabaseActivityEvent(row))
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }
+
+  async fetchNotifications(limit = 40): Promise<WarehouseNotificationItem[]> {
+    const { token } = await requireSessionAuth();
+    const safeLimit = Math.max(1, Math.min(100, Math.trunc(limit) || 40));
+
+    let raw: unknown[];
+    try {
+      raw = await callSupabaseRpc<unknown[]>('warehouse_notifications_list', {
+        p_token: token,
+        p_limit: safeLimit,
+      });
+    } catch (err) {
+      if (isMissingActivityNotificationsRpcError(err)) {
+        throw new Error(ACTIVITY_NOTIFICATIONS_SQL_MISSING_ERROR);
+      }
+      throw err;
+    }
+
+    const rows = Array.isArray(raw) ? raw : [];
+    return rows.map((rowInput) => {
+      const row = (rowInput ?? {}) as Record<string, unknown>;
+      const base = mapSupabaseActivityEvent(rowInput);
+      return {
+        ...base,
+        isRead: Boolean(row.is_read ?? row.isRead ?? false),
+        isAcknowledged: Boolean(row.is_acknowledged ?? row.isAcknowledged ?? false),
+        isPersonal: Boolean(row.is_personal ?? row.isPersonal ?? false),
+      };
+    });
+  }
+
+  async markNotificationsRead(eventIds?: string[]): Promise<number> {
+    const { token } = await requireSessionAuth();
+    const cleaned = Array.isArray(eventIds)
+      ? eventIds.map((id) => id.trim()).filter(Boolean)
+      : null;
+
+    try {
+      const count = await callSupabaseRpc<number>('warehouse_notifications_mark_read', {
+        p_token: token,
+        p_event_ids: cleaned && cleaned.length > 0 ? cleaned : null,
+      });
+      return Number(count ?? 0) || 0;
+    } catch (err) {
+      if (isMissingActivityNotificationsRpcError(err)) {
+        return 0;
       }
       throw err;
     }
@@ -2315,7 +2400,7 @@ export class SupabaseWarehouseAdapter implements IWarehouseRepository {
           actorName: String(row.actor_name ?? row.actorName ?? 'Sin sesión'),
           actorRole: String(row.actor_role ?? row.actorRole ?? ''),
           runtimeEnv,
-          appVersion: String(row.app_version ?? row.appVersion ?? 'v1.8'),
+          appVersion: String(row.app_version ?? row.appVersion ?? 'v1.9'),
           status: entryStatus,
           resolvedAt: (row.resolved_at ?? row.resolvedAt ?? null) as string | null,
           resolvedBy: String(row.resolved_by ?? row.resolvedBy ?? ''),

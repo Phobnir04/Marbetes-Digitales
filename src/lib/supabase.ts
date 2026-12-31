@@ -306,6 +306,9 @@ export async function callSupabaseRpc<T>(
       (fnName.startsWith('warehouse_error_logs_') ||
         fnName.startsWith('warehouse_sku_catalog_') ||
         fnName === 'warehouse_relocate_events_list' ||
+        fnName === 'warehouse_activity_events_recent' ||
+        fnName === 'warehouse_notifications_list' ||
+        fnName === 'warehouse_notifications_mark_read' ||
         fnName === 'warehouse_users_get_qr_fab_position' ||
         fnName === 'warehouse_users_save_qr_fab_position' ||
         fnName === 'warehouse_users_has_responsibilities' ||

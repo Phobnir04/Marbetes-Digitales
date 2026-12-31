@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
@@ -13,24 +13,16 @@ import {
   ShieldAlert,
   X,
 } from 'lucide-react';
-import {
-  RACK_LETTERS,
-  type DestinationLocatorCheck,
-  type Locator,
-  type RackLetter,
-  type RelocateProductInput,
-  type RelocateProductMode,
-  type UserProfile,
+import type {
+  DestinationLocatorCheck,
+  Locator,
+  RelocateProductInput,
+  RelocateProductMode,
+  UserProfile,
 } from '../types/warehouse';
 import { extractLocatorRefFromScan } from '../utils/qrUrl';
 import { isUserResponsibleForLocator } from '../utils/responsibility';
-import {
-  extractRackLetter,
-  formatUbicacionCode,
-  normalizeUbicacion,
-  TOTAL_BAYS_PER_RACK,
-  UBICACION_REGEX,
-} from '../utils/validation';
+import { normalizeUbicacion, UBICACION_REGEX } from '../utils/validation';
 
 interface RelocateProductModalProps {
   locator: Locator | null;
@@ -40,9 +32,14 @@ interface RelocateProductModalProps {
   onConfirmRelocate: (input: RelocateProductInput) => Promise<void>;
 }
 
-const BAY_OPTIONS = Array.from({ length: TOTAL_BAYS_PER_RACK }, (_, idx) =>
-  String(idx + 1).padStart(2, '0')
-);
+// Umbrales estrictos para aceptar únicamente ráfagas del escáner hardware
+// (ej. Zebra DataWedge) y bloquear escritura manual lenta o pegado.
+const MAX_INTER_KEY_MS = 85;
+const MAX_AVG_INTERVAL_MS = 60;
+const AUTO_FINISH_WAIT_MS = 130;
+const SCANNER_IDLE_TIMEOUT_MS = 20_000;
+const MIN_SCAN_LENGTH = 4;
+const MIN_COMMIT_BURST_LENGTH = 8;
 
 export function RelocateProductModal({
   locator,
@@ -53,9 +50,8 @@ export function RelocateProductModal({
 }: RelocateProductModalProps) {
   const isPicker = currentUser.role === 'picker';
 
-  const [destRack, setDestRack] = useState<RackLetter>('A');
-  const [destBay, setDestBay] = useState('');
-  const [scanInput, setScanInput] = useState('');
+  const [destUbicacion, setDestUbicacion] = useState('');
+  const [scannerArmed, setScannerArmed] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
 
   const [checking, setChecking] = useState(false);
@@ -69,45 +65,283 @@ export function RelocateProductModal({
   const checkRequestSeqRef = useRef(0);
   const onCheckDestinationRef = useRef(onCheckDestination);
   onCheckDestinationRef.current = onCheckDestination;
-
   const activeLocatorIdRef = useRef<string | null>(null);
 
+  // Referencias del receptor oculto para escáner físico (sin teclado, sin input visible).
+  const captureInputRef = useRef<HTMLInputElement | null>(null);
+  const bufferRef = useRef('');
+  const keyTimesRef = useRef<number[]>([]);
+  const blockedPasteRef = useRef(false);
+  const finishTimerRef = useRef<number | null>(null);
+  const idleTimerRef = useRef<number | null>(null);
+  const lastRejectNoticeRef = useRef(0);
+
+  const clearScanTimers = useCallback(() => {
+    if (finishTimerRef.current !== null) {
+      window.clearTimeout(finishTimerRef.current);
+      finishTimerRef.current = null;
+    }
+    if (idleTimerRef.current !== null) {
+      window.clearTimeout(idleTimerRef.current);
+      idleTimerRef.current = null;
+    }
+  }, []);
+
+  const resetScanBuffer = useCallback(() => {
+    bufferRef.current = '';
+    keyTimesRef.current = [];
+    if (captureInputRef.current) {
+      captureInputRef.current.value = '';
+    }
+    if (finishTimerRef.current !== null) {
+      window.clearTimeout(finishTimerRef.current);
+      finishTimerRef.current = null;
+    }
+  }, []);
+
+  const showScanError = useCallback((message: string) => {
+    const now = performance.now();
+    if (now - lastRejectNoticeRef.current < 900) return;
+    lastRejectNoticeRef.current = now;
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate([30, 30, 30]);
+    }
+    setScanError(message);
+  }, []);
+
+  const isHardwareBurst = useCallback((times: number[]): boolean => {
+    if (times.length < MIN_SCAN_LENGTH) return false;
+    let totalGap = 0;
+    for (let i = 1; i < times.length; i += 1) {
+      const gap = times[i] - times[i - 1];
+      if (gap > MAX_INTER_KEY_MS) return false;
+      totalGap += gap;
+    }
+    return totalGap / Math.max(1, times.length - 1) <= MAX_AVG_INTERVAL_MS;
+  }, []);
+
+  const focusHiddenReceiver = useCallback(() => {
+    const el = captureInputRef.current;
+    if (!el) return;
+    try {
+      el.focus({ preventScroll: true });
+    } catch {
+      el.focus();
+    }
+  }, []);
+
+  const commitScannedDestination = useCallback(
+    (rawPayload: string, bypassTimingCheck = false) => {
+      const trimmed = rawPayload.trim();
+      const times = [...keyTimesRef.current];
+      resetScanBuffer();
+
+      if (!trimmed) return;
+
+      if (blockedPasteRef.current) {
+        blockedPasteRef.current = false;
+        showScanError('Pegado bloqueado. Escanea el código QR físico de destino.');
+        return;
+      }
+
+      if (!bypassTimingCheck && !isHardwareBurst(times)) {
+        showScanError(
+          'Escritura manual bloqueada. Apunta el escáner al código QR físico de destino.'
+        );
+        return;
+      }
+
+      const extracted = extractLocatorRefFromScan(trimmed);
+      const candidate = normalizeUbicacion(extracted || trimmed);
+      if (!UBICACION_REGEX.test(candidate)) {
+        showScanError(
+          'El código escaneado no corresponde a un localizador válido. Escanea el QR físico del rack.'
+        );
+        return;
+      }
+
+      clearScanTimers();
+      setScannerArmed(false);
+      setScanError(null);
+      setSubmitError(null);
+      setDestUbicacion(candidate);
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(50);
+      }
+    },
+    [clearScanTimers, isHardwareBurst, resetScanBuffer, showScanError]
+  );
+
+  // Inicializar estado limpio al abrir/cerrar modal (escáner siempre inactivo por defecto).
   useEffect(() => {
     if (!locator) {
       activeLocatorIdRef.current = null;
+      setScannerArmed(false);
+      clearScanTimers();
+      resetScanBuffer();
       return;
     }
     if (activeLocatorIdRef.current === locator.id) {
       return;
     }
     activeLocatorIdRef.current = locator.id;
-    const originRack = extractRackLetter(locator.ubicacion);
-    setDestRack(originRack);
-    setDestBay('');
-    setScanInput('');
+    setDestUbicacion('');
+    setScannerArmed(false);
     setScanError(null);
     setDestCheck(null);
     setCheckError(null);
     setMoveMode('move');
     setSubmitting(false);
     setSubmitError(null);
-  }, [locator]);
+    clearScanTimers();
+    resetScanBuffer();
+  }, [locator, clearScanTimers, resetScanBuffer]);
 
+  // Tecla Escape: desactiva escáner si está armado, o cierra modal.
   useEffect(() => {
     if (!locator) return;
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !submitting) {
+        if (scannerArmed) {
+          e.preventDefault();
+          e.stopPropagation();
+          setScannerArmed(false);
+          clearScanTimers();
+          resetScanBuffer();
+          return;
+        }
         onClose();
       }
     };
     document.addEventListener('keydown', handleEsc);
     return () => document.removeEventListener('keydown', handleEsc);
-  }, [locator, submitting, onClose]);
+  }, [locator, submitting, scannerArmed, onClose, clearScanTimers, resetScanBuffer]);
 
-  const destUbicacion = useMemo(
-    () => (destBay ? formatUbicacionCode(destRack, Number(destBay)) : ''),
-    [destRack, destBay]
-  );
+  // Listener exclusivo del escáner hardware cuando el usuario presiona "Escanear QR de destino".
+  useEffect(() => {
+    if (!locator || !scannerArmed || submitting) {
+      clearScanTimers();
+      resetScanBuffer();
+      return;
+    }
+
+    blockedPasteRef.current = false;
+    resetScanBuffer();
+
+    const rafId = window.requestAnimationFrame(() => focusHiddenReceiver());
+    const retryTimer = window.setTimeout(() => focusHiddenReceiver(), 80);
+
+    idleTimerRef.current = window.setTimeout(() => {
+      setScannerArmed(false);
+      setScanError('Escáner desactivado por inactividad. Presiona el botón para volver a escanear.');
+    }, SCANNER_IDLE_TIMEOUT_MS);
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+        e.preventDefault();
+        e.stopPropagation();
+        blockedPasteRef.current = true;
+        resetScanBuffer();
+        showScanError('Pegado bloqueado. Escanea el código QR físico de destino.');
+        return;
+      }
+
+      if (e.ctrlKey || e.metaKey || e.altKey) {
+        return;
+      }
+
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        if (bufferRef.current.length > 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          commitScannedDestination(bufferRef.current, false);
+        }
+        return;
+      }
+
+      if (e.key.length === 1) {
+        const now = performance.now();
+        const prevTimes = keyTimesRef.current;
+        if (prevTimes.length > 0) {
+          const gap = now - prevTimes[prevTimes.length - 1];
+          if (gap > MAX_INTER_KEY_MS) {
+            e.preventDefault();
+            e.stopPropagation();
+            resetScanBuffer();
+            showScanError(
+              'Escritura manual bloqueada. Apunta el escáner al código QR físico de destino.'
+            );
+            return;
+          }
+        }
+
+        e.preventDefault();
+        e.stopPropagation();
+        bufferRef.current += e.key;
+        prevTimes.push(now);
+
+        if (finishTimerRef.current !== null) {
+          window.clearTimeout(finishTimerRef.current);
+        }
+        finishTimerRef.current = window.setTimeout(() => {
+          finishTimerRef.current = null;
+          if (bufferRef.current.length >= MIN_SCAN_LENGTH) {
+            commitScannedDestination(bufferRef.current, false);
+          } else {
+            resetScanBuffer();
+          }
+        }, AUTO_FINISH_WAIT_MS);
+      }
+    };
+
+    const handlePaste = (e: ClipboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      blockedPasteRef.current = true;
+      resetScanBuffer();
+      showScanError('Pegado bloqueado. Escanea el código QR físico de destino.');
+    };
+
+    window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('paste', handlePaste, true);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(retryTimer);
+      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('paste', handlePaste, true);
+      clearScanTimers();
+      resetScanBuffer();
+    };
+  }, [
+    locator,
+    scannerArmed,
+    submitting,
+    clearScanTimers,
+    commitScannedDestination,
+    focusHiddenReceiver,
+    resetScanBuffer,
+    showScanError,
+  ]);
+
+  // Soporta lectores Zebra DataWedge en modo commitText (texto completo en un solo evento).
+  const handleHiddenInput = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!scannerArmed || submitting) return;
+    const raw = e.target.value;
+    if (blockedPasteRef.current) {
+      blockedPasteRef.current = false;
+      resetScanBuffer();
+      return;
+    }
+    if (raw.trim().length >= MIN_COMMIT_BURST_LENGTH) {
+      commitScannedDestination(raw, true);
+    } else if (raw.length > 0) {
+      resetScanBuffer();
+      showScanError(
+        'Escritura manual bloqueada. Apunta el escáner al código QR físico de destino.'
+      );
+    }
+  };
 
   const isSameLocation = Boolean(locator && destUbicacion && destUbicacion === locator.ubicacion);
 
@@ -147,45 +381,6 @@ export function RelocateProductModal({
     void runDestinationCheck(destUbicacion);
   }, [locator, destUbicacion, isSameLocation, runDestinationCheck]);
 
-  const applyScannedDestination = (raw: string) => {
-    setScanError(null);
-    const trimmed = raw.trim();
-    if (!trimmed) return;
-
-    const extracted = extractLocatorRefFromScan(trimmed);
-    if (extracted && UBICACION_REGEX.test(normalizeUbicacion(extracted))) {
-      const norm = normalizeUbicacion(extracted);
-      const [rackPart, bayPart] = norm.split('-');
-      setDestRack(rackPart as RackLetter);
-      setDestBay(bayPart);
-      setScanInput(norm);
-      return;
-    }
-
-    const directNorm = normalizeUbicacion(trimmed);
-    if (UBICACION_REGEX.test(directNorm)) {
-      const [rackPart, bayPart] = directNorm.split('-');
-      setDestRack(rackPart as RackLetter);
-      setDestBay(bayPart);
-      setScanInput(directNorm);
-      return;
-    }
-
-    setScanError('Código no válido. Usa un localizador como B-08-1 o escanea el QR.');
-  };
-
-  const handleScanChange = (value: string) => {
-    setScanInput(value);
-    setScanError(null);
-    const extracted = extractLocatorRefFromScan(value);
-    if (extracted && UBICACION_REGEX.test(normalizeUbicacion(extracted))) {
-      const norm = normalizeUbicacion(extracted);
-      const [rackPart, bayPart] = norm.split('-');
-      setDestRack(rackPart as RackLetter);
-      setDestBay(bayPart);
-    }
-  };
-
   const isResponsible = locator
     ? isUserResponsibleForLocator(currentUser, locator)
     : false;
@@ -208,9 +403,16 @@ export function RelocateProductModal({
       !submitting
   );
 
+  const handleToggleScanner = () => {
+    if (submitting) return;
+    setScanError(null);
+    setScannerArmed((prev) => !prev);
+  };
+
   const handleConfirm = async () => {
     if (!locator || !canConfirm) return;
     setSubmitting(true);
+    setScannerArmed(false);
     setSubmitError(null);
     try {
       await onConfirmRelocate({
@@ -244,6 +446,29 @@ export function RelocateProductModal({
             }}
             className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm"
           />
+
+          {/* Receptor oculto para el escáner físico cuando está armado */}
+          {scannerArmed && (
+            <input
+              ref={captureInputRef}
+              type="text"
+              inputMode="none"
+              autoComplete="off"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              tabIndex={-1}
+              aria-hidden="true"
+              onChange={handleHiddenInput}
+              onPaste={(e) => {
+                e.preventDefault();
+                blockedPasteRef.current = true;
+                resetScanBuffer();
+                showScanError('Pegado bloqueado. Escanea el código QR físico de destino.');
+              }}
+              className="fixed -left-[9999px] top-0 w-px h-px opacity-0 pointer-events-none"
+            />
+          )}
 
           <motion.div
             initial={{ opacity: 0, y: 24, scale: 0.98 }}
@@ -316,97 +541,59 @@ export function RelocateProductModal({
               </div>
             )}
 
-            {/* Lector / Código rápido de destino */}
-            <div className="space-y-1.5">
-              <label
-                htmlFor="relocate-scan-input"
-                className="text-xs font-semibold text-slate-700 flex items-center gap-1.5"
-              >
-                <ScanLine className="w-3.5 h-3.5 text-blue-700" />
-                <span>Escanear QR o escribir código de destino</span>
-              </label>
-              <div className="flex items-center gap-2">
-                <input
-                  id="relocate-scan-input"
-                  type="text"
-                  autoComplete="off"
-                  autoCorrect="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  value={scanInput}
-                  onChange={(e) => handleScanChange(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      applyScannedDestination(scanInput);
-                    }
-                  }}
-                  placeholder="Ej. B-08-1 o pega enlace del QR"
-                  disabled={submitting}
-                  className="flex-1 min-h-[46px] px-3.5 rounded-xl border border-slate-300 bg-white font-mono text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 disabled:bg-slate-50"
-                />
-                {scanInput.trim().length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => applyScannedDestination(scanInput)}
-                    disabled={submitting}
-                    className="min-h-[46px] px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shrink-0 cursor-pointer"
-                  >
-                    Aplicar
-                  </button>
+            {/* Activación directa del escáner QR físico (sin captura manual ni selectores) */}
+            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs sm:text-sm font-bold text-slate-900">
+                    Localizador de destino por QR físico
+                  </p>
+                  <p className="text-xs text-slate-500 mt-0.5 leading-snug">
+                    {scannerArmed
+                      ? 'Escáner activo. Apunta al código QR físico del localizador destino.'
+                      : destUbicacion
+                        ? 'QR leído correctamente. Puedes escanear otro destino si lo necesitas.'
+                        : 'Presiona el botón para activar el escáner. No se permite ingreso manual.'}
+                  </p>
+                </div>
+                {scannerArmed && (
+                  <span className="relative flex h-2.5 w-2.5 shrink-0 mt-1.5" aria-hidden="true">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                    <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
+                  </span>
                 )}
               </div>
+
+              <button
+                type="button"
+                disabled={submitting}
+                aria-pressed={scannerArmed}
+                onClick={handleToggleScanner}
+                className={`w-full min-h-[50px] px-4 rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50 ${
+                  scannerArmed
+                    ? 'bg-emerald-600 hover:bg-emerald-700 ring-2 ring-emerald-300/70'
+                    : 'bg-blue-700 hover:bg-blue-800'
+                }`}
+              >
+                <ScanLine className={`w-4 h-4 ${scannerArmed ? 'animate-pulse' : ''}`} />
+                <span>
+                  {scannerArmed
+                    ? 'Escáner activo · Cancelar'
+                    : destUbicacion
+                      ? 'Escanear otro QR de destino'
+                      : 'Escanear QR de destino'}
+                </span>
+              </button>
+
               {scanError && (
-                <p className="text-xs font-medium text-rose-600">{scanError}</p>
+                <div
+                  role="alert"
+                  className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium flex items-start gap-2"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
+                  <span className="break-words">{scanError}</span>
+                </div>
               )}
-            </div>
-
-            {/* Selectores manuales Rack + Columna */}
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="relocate-rack"
-                  className="text-xs font-semibold text-slate-700 block"
-                >
-                  Rack de destino
-                </label>
-                <select
-                  id="relocate-rack"
-                  value={destRack}
-                  onChange={(e) => setDestRack(e.target.value as RackLetter)}
-                  disabled={submitting}
-                  className="w-full min-h-[46px] px-3 rounded-xl border border-slate-300 bg-white font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
-                >
-                  {RACK_LETTERS.map((r) => (
-                    <option key={r} value={r}>
-                      Rack {r}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="relocate-bay"
-                  className="text-xs font-semibold text-slate-700 block"
-                >
-                  Columna (01–{TOTAL_BAYS_PER_RACK})
-                </label>
-                <select
-                  id="relocate-bay"
-                  value={destBay}
-                  onChange={(e) => setDestBay(e.target.value)}
-                  disabled={submitting}
-                  className="w-full min-h-[46px] px-3 rounded-xl border border-slate-300 bg-white font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
-                >
-                  <option value="">Selecciona...</option>
-                  {BAY_OPTIONS.map((b) => (
-                    <option key={b} value={b}>
-                      {b}
-                    </option>
-                  ))}
-                </select>
-              </div>
             </div>
 
             {/* Ruta visual Origen -> Destino */}
@@ -419,9 +606,9 @@ export function RelocateProductModal({
               </div>
               <ArrowRight className="w-5 h-5 text-blue-300 shrink-0" />
               <div className="text-right min-w-0">
-                <p className="text-[11px] text-slate-400">Destino</p>
+                <p className="text-[11px] text-slate-400">Destino escaneado</p>
                 <p className="font-mono text-base sm:text-lg font-bold text-blue-300">
-                  {destUbicacion || 'Por elegir'}
+                  {destUbicacion || 'Pendiente'}
                 </p>
               </div>
             </div>
@@ -431,14 +618,14 @@ export function RelocateProductModal({
               <div className="p-3.5 rounded-2xl bg-slate-100 border border-slate-200 text-slate-700 text-xs sm:text-sm flex items-center gap-2.5">
                 <MapPin className="w-4 h-4 shrink-0 text-slate-500" />
                 <span>
-                  Escanea un QR o selecciona rack y columna de destino para verificar disponibilidad.
+                  Escanea el QR físico de destino para verificar su disponibilidad.
                 </span>
               </div>
             ) : isSameLocation ? (
               <div className="p-3.5 rounded-2xl bg-slate-100 border border-slate-200 text-slate-700 text-xs sm:text-sm flex items-center gap-2.5">
                 <MapPin className="w-4 h-4 shrink-0 text-slate-500" />
                 <span>
-                  Elige una ubicación distinta a{' '}
+                  Escanea una ubicación distinta a{' '}
                   <span className="font-mono font-bold">{locator.ubicacion}</span>.
                 </span>
               </div>
@@ -625,7 +812,9 @@ export function RelocateProductModal({
                     <span>
                       {effectiveMode === 'swap'
                         ? `Intercambiar con ${destUbicacion}`
-                        : `Mover a ${destUbicacion}`}
+                        : destUbicacion
+                          ? `Mover a ${destUbicacion}`
+                          : 'Escanea destino'}
                     </span>
                   </>
                 )}

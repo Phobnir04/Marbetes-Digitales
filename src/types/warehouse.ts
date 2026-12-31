@@ -287,6 +287,12 @@ export interface WarehouseActivityEvent {
   createdAt: string;
 }
 
+export interface WarehouseNotificationItem extends WarehouseActivityEvent {
+  isRead: boolean;
+  isAcknowledged: boolean;
+  isPersonal: boolean;
+}
+
 export interface SupabaseUsageMetrics {
   monthKey: string;
   dbSizeBytes: number;

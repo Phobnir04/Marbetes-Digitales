@@ -35,6 +35,7 @@ import type {
   UpdateUserInput,
   UserProfile,
   WarehouseActivityEvent,
+  WarehouseNotificationItem,
   WarehouseSummaryData,
   ZeroStockActionInput,
   ZeroStockActionResult,
@@ -128,6 +129,12 @@ export interface IWarehouseRepository {
   fetchPendingRelocateAlerts(): Promise<WarehouseActivityEvent[]>;
 
   acknowledgeRelocateAlert(eventId: string): Promise<void>;
+
+  fetchRecentActivityEvents(limit?: number): Promise<WarehouseActivityEvent[]>;
+
+  fetchNotifications(limit?: number): Promise<WarehouseNotificationItem[]>;
+
+  markNotificationsRead(eventIds?: string[]): Promise<number>;
 
   createLocatorsBulk(items: CreateLocatorInput[]): Promise<Locator[]>;
 

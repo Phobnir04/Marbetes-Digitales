@@ -25,7 +25,7 @@ create table if not exists public.warehouse_error_logs (
   actor_name text not null default '',
   actor_role text not null default '',
   runtime_env text not null default 'browser',
-  app_version text not null default 'v1.8',
+  app_version text not null default 'v1.9',
   status text not null default 'pending',
   resolved_at timestamptz null,
   resolved_by text not null default '',
@@ -98,7 +98,7 @@ create or replace function public.warehouse_error_logs_create(
   p_technical_message text default '',
   p_context jsonb default '{}'::jsonb,
   p_runtime_env text default 'browser',
-  p_app_version text default 'v1.8'
+  p_app_version text default 'v1.9'
 )
 returns jsonb
 language plpgsql
@@ -166,7 +166,7 @@ begin
     left(coalesce(v_user ->> 'displayName', v_user ->> 'display_name', v_user ->> 'username', 'Sin sesión'), 80),
     left(lower(coalesce(v_user ->> 'role', '')), 40),
     v_env,
-    left(btrim(coalesce(p_app_version, 'v1.8')), 24),
+    left(btrim(coalesce(p_app_version, 'v1.9')), 24),
     'pending'
   )
   returning id into v_id;

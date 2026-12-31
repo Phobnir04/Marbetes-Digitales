@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { Bell, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import type { RackLetter, WarehouseActivityEvent } from '../types/warehouse';
+import { getActivityEventMeta } from '../utils/activityEvents';
 import {
   ID_REGEX,
   isValidRackLetter,
@@ -8,6 +9,11 @@ import {
   UBICACION_REGEX,
 } from '../utils/validation';
 import { MOTION_EASE, SPRING_POP } from '../utils/motionTokens';
+import {
+  ActivityEventIcon,
+  activityIconContainerClass,
+} from './NotificationsCenterPopover';
+import { Badge } from './ui/Primitives';
 
 export interface ActivityToastItem {
   toastId: string;
@@ -82,6 +88,8 @@ export function ActivityNotificationHost({
             timeLabel || null,
           ].filter(Boolean);
 
+          const meta = getActivityEventMeta(event);
+
           return (
             <motion.div
               key={toastId}
@@ -109,14 +117,20 @@ export function ActivityNotificationHost({
               <div
                 className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
                   isPersonalAssignment
-                    ? 'bg-amber-50 text-amber-700'
-                    : 'bg-blue-50 text-blue-700'
+                    ? 'bg-amber-50 text-amber-700 border border-amber-200/70'
+                    : activityIconContainerClass(meta.tone)
                 }`}
               >
-                <Bell className="w-4 h-4" />
+                <ActivityEventIcon iconKey={meta.iconKey} className="w-4 h-4" />
               </div>
 
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="flex items-center flex-wrap gap-1.5">
+                  <Badge tone={isPersonalAssignment ? 'warning' : meta.tone}>
+                    {meta.shortLabel}
+                  </Badge>
+                  {isPersonalAssignment && <Badge tone="warning">Tu ubicación</Badge>}
+                </div>
                 <p className="text-xs sm:text-sm font-semibold text-slate-900 leading-snug break-words">
                   {event.summary}
                 </p>
